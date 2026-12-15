@@ -53,7 +53,7 @@ class ChatWindow:
                         command=self.toggle_key).grid(row=0, column=2, padx=8)
         self.reset_button = ttk.Button(settings, text='新会话', command=self.reset)
         self.reset_button.grid(row=0, column=3)
-        tk.Label(settings, text='Key 仅在本次运行中使用；本地时间及累计流量可能按需发送给 DeepSeek。',
+        tk.Label(settings, text='Key 仅在本次运行中使用；按需向 DeepSeek 发送本地时间、流量、程序名及采集状态。',
                  bg=WHITE, fg=MUTED, font=(FONT, 9), anchor='w').grid(row=1, column=0, columnspan=4, sticky='ew', pady=(6, 0))
 
         area = tk.Frame(root, bg=BG)
@@ -92,7 +92,7 @@ class ChatWindow:
                  font=(FONT, 9)).grid(row=1, column=0, sticky='w', pady=(6, 0))
         tk.Label(composer, text='Enter 发送 / Shift+Enter 换行', bg=WHITE, fg=MUTED,
                  font=(FONT, 9)).grid(row=1, column=1, sticky='e', pady=(6, 0))
-        self.append('assistant', '你好！我是 PC 网络诊断助手。\n可以查询本地时间和今日累计流量。')
+        self.append('assistant', '你好！我是 PC 网络诊断助手。\n可查询本地时间、实时网速、今日累计流量、进程排名及采集状态。')
         self.key.focus_set()
         root.after(50, self.poll)
 

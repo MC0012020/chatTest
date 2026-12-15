@@ -1,48 +1,109 @@
-"""Read-only tools. The model selects names; Python controls execution."""
+"""Read-only local HTTP tools; the model selects names, Python executes."""
 import json
-import os
-import time
-from datetime import date, datetime
-from pathlib import Path
+from datetime import datetime
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
+
+BASE_URL = "http://127.0.0.1:18765"
 
 
-def ledger_path():
-    root = os.environ.get("LOCALAPPDATA")
-    if not root:
-        raise OSError("LOCALAPPDATA unavailable")
-    return Path(root) / "PcTrafficMonitorV31" / "daily.json"
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def monitor_get(path):
+    request = Request(BASE_URL + path, headers={"X-PcTrafficMonitor-Client": "local"})
+    try:
+        # Loopback requests must never go through a system proxy or redirect.
+        with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=3) as response:
+            raw = response.read(65537)
+        if len(raw) > 65536:
+            raise ValueError("oversize response")
+        data = json.loads(raw)
+        if not isinstance(data, dict) or data.get("ok") is not True:
+            raise ValueError("invalid response")
+        stamp = datetime.fromisoformat(data["sampled_at"])
+        age = (datetime.now().astimezone() - stamp).total_seconds()
+        if not -2 <= age <= 5:
+            return {"ok": False, "error": "流量快照已过期或时间异常"}
+        status = data["status"]
+        keys = ("local_ready", "proxy_connected", "proxy_running", "overflow")
+        if any(type(status[k]) is not bool for k in keys):
+            raise ValueError("invalid status")
+        if type(status["lost_events"]) is not int or status["lost_events"] < 0:
+            raise ValueError("invalid lost_events")
+        result = {"ok": True, "sampled_at": stamp.isoformat(), "date": data["date"],
+                  "status": {k: status[k] for k in (*keys, "lost_events")}}
+        if path == "/api/traffic":
+            result["traffic"] = {}
+            for key in ("proxy", "direct", "unknown"):
+                item = data["traffic"][key]
+                down, up = item["today_download_bytes"], item["today_upload_bytes"]
+                if any(type(v) is not int or v < 0 for v in (down, up)):
+                    raise ValueError("invalid counters")
+                result["traffic"][key] = {"today_download_bytes": down,
+                    "today_upload_bytes": up, "rate": validate_rate(item["rate"])}
+        elif path == "/api/processes":
+            rows = data["processes"]
+            if not isinstance(rows, list) or len(rows) > 20:
+                raise ValueError("invalid processes")
+            result["processes"] = []
+            for row in rows:
+                name = row["name"]
+                if not isinstance(name, str):
+                    raise ValueError("invalid name")
+                name = name.replace("\\", "/").rsplit("/", 1)[-1]
+                result["processes"].append({"name": name, **validate_rate(row)})
+        return result
+    except HTTPError as exc:
+        if exc.code == 503:
+            return {"ok": False, "error": "流量软件尚未采集或快照已过期"}
+        return {"ok": False, "error": f"流量接口 HTTP {exc.code}"}
+    except (URLError, OSError, TimeoutError):
+        return {"ok": False, "error": "无法连接流量软件，请运行 V3.13.23 或更新版本"}
+    except (ValueError, KeyError, TypeError, OverflowError):
+        return {"ok": False, "error": "流量接口数据格式异常"}
+
+
+def validate_rate(rate):
+    if rate is None:
+        return None
+    result = {k: rate[k] for k in ("download_bps", "upload_bps")}
+    if any(type(v) not in (int, float) or not 0 <= v < float("inf") for v in result.values()):
+        raise ValueError("invalid rate")
+    return result
 
 
 def get_daily_traffic():
-    """Read the actual Go Ledger: days[date] = [Proxy, Direct, Unknown]."""
-    try:
-        path = ledger_path()
-        with path.open("rb") as f:
-            raw = f.read(65537)
-            saved = os.fstat(f.fileno()).st_mtime
-        if len(raw) > 65536:
-            raise ValueError("oversize ledger")
-        today = date.today().isoformat()
-        counts = json.loads(raw)["days"].get(today)
-        if counts is None:
-            return {"ok": False, "error": "今日尚无已保存的流量数据"}
-        if not isinstance(counts, list) or len(counts) != 3:
-            raise ValueError("invalid counts")
-        result = {"ok": True, "date": today, "unit": "bytes",
-                  "saved_at": datetime.fromtimestamp(saved).astimezone().isoformat(),
-                  "age_seconds": round(max(0, time.time() - saved), 1),
-                  "source": "PcTrafficMonitor daily.json; cumulative saved data, not live speed"}
-        for key, item in zip(("proxy", "direct", "unknown"), counts):
-            down, up = item["Down"], item["Up"]
-            if any(type(v) is not int or not 0 <= v < 2**64 for v in (down, up)):
-                raise ValueError("invalid byte counter")
+    result = monitor_get("/api/traffic")
+    if result["ok"]:
+        traffic = result.pop("traffic")
+        result["unit"] = "bytes"
+        for key, item in traffic.items():
+            down, up = item["today_download_bytes"], item["today_upload_bytes"]
             result[key] = {"download": down, "upload": up, "total": down + up}
-        result["total"] = sum(result[key]["total"] for key in ("proxy", "direct", "unknown"))
-        return result
-    except FileNotFoundError:
-        return {"ok": False, "error": "未找到流量记录，请先运行 PcTrafficMonitor"}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return {"ok": False, "error": "流量记录不可读或格式异常"}
+        result["total"] = sum(result[k]["total"] for k in traffic)
+    return result
+
+
+def get_live_traffic():
+    result = monitor_get("/api/traffic")
+    if result["ok"]:
+        result["unit"] = "bytes/second"
+        result["traffic"] = {k: v["rate"] for k, v in result["traffic"].items()}
+    return result
+
+
+def get_top_processes():
+    result = monitor_get("/api/processes")
+    if result["ok"]:
+        result["unit"] = "bytes/second"
+    return result
+
+
+def get_monitor_status():
+    return monitor_get("/api/status")
 
 
 def get_local_time():
@@ -57,9 +118,10 @@ def schema(name, description):
 
 
 REGISTRY = {
-    "get_daily_traffic": (schema("get_daily_traffic",
-        "读取 PcTrafficMonitor 今日已保存的代理、直连、未归类上传下载累计字节数及更新时间。不能查询实时网速或进程。"),
-        get_daily_traffic),
+    "get_daily_traffic": (schema("get_daily_traffic", "查询今日累计代理、直连、未归类上传下载字节数，不用于查询实时网速"), get_daily_traffic),
+    "get_live_traffic": (schema("get_live_traffic", "查询当前采样的代理、直连、未归类上下行网速，单位字节/秒，null 表示不可用"), get_live_traffic),
+    "get_top_processes": (schema("get_top_processes", "查询当前采样期流量速率排名前20的程序名称及上下行速率，不是今日累计排名"), get_top_processes),
+    "get_monitor_status": (schema("get_monitor_status", "查询ETW采集、Clash/Mihomo运行与接口连接、丢失事件及容量超限状态"), get_monitor_status),
     "get_local_time": (schema("get_local_time", "读取电脑当前本地日期时间及UTC偏移"), get_local_time),
 }
 
