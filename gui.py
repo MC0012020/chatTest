@@ -1,120 +1,243 @@
-"""Simple desktop chat: python gui.py (Tkinter, no third-party dependencies)."""
-import os
+"""Desktop chat window; run python gui.py. Standard library only."""
 import queue
 import threading
 import tkinter as tk
-from tkinter import simpledialog, ttk
-from tkinter.scrolledtext import ScrolledText
+from tkinter import ttk
 
 from agent import Agent
 from llm import LLM
 
+BG = '#eef2f7'
+WHITE = '#ffffff'
+INK = '#17263b'
+MUTED = '#64748b'
+BLUE = '#2563eb'
+FONT = 'Microsoft YaHei UI'
+MODEL = 'deepseek-flash'
+
 
 class ChatWindow:
-    def __init__(self, root, llm):
+    def __init__(self, root, llm_factory=LLM):
         self.root = root
+        self.llm_factory = llm_factory
+        self.agent = None
         self.events = queue.Queue()
-        self.agent = Agent(llm, trace=self.trace)
         self.busy = False
-        root.title("chatTest | " + llm.model)
-        root.geometry("760x500")
-        root.minsize(460, 320)
-        frame = ttk.Frame(root, padding=10)
-        frame.pack(fill="both", expand=True)
-        frame.columnconfigure(0, weight=1)
-        frame.rowconfigure(1, weight=1)
-        ttk.Label(frame, text="本地时间及累计流量可能按需发送给 DeepSeek。").grid(row=0, column=0, sticky="w")
-        self.history = ScrolledText(frame, width=1, height=1, wrap="word", state="disabled", font=("Microsoft YaHei UI", 11))
-        self.history.grid(row=1, column=0, sticky="nsew", pady=8)
-        bar = ttk.Frame(frame)
-        bar.grid(row=2, column=0, sticky="ew")
-        ttk.Label(bar, text="输入消息：").pack(side="left")
-        self.entry = ttk.Entry(bar, font=("Microsoft YaHei UI", 11))
-        self.entry.pack(side="left", fill="x", expand=True)
-        self.entry.bind("<Return>", self.send)
-        self.send_button = ttk.Button(bar, text="发送", command=self.send)
-        self.send_button.pack(side="left", padx=5)
-        self.reset_button = ttk.Button(bar, text="清空会话", command=self.reset)
-        self.reset_button.pack(side="left")
-        self.status = tk.StringVar(value="就绪（回车发送）")
-        ttk.Label(frame, textvariable=self.status).grid(row=3, column=0, sticky="w", pady=(5, 0))
-        self.append("Agent：请输入你的问题，例如：今天几号？")
-        self.entry.focus_set()
+        self.bubbles = []
+        self.scroll_job = None
+        root.title('chatTest | PC 网络助手')
+        root.geometry('880x680')
+        root.minsize(540, 440)
+        root.configure(bg=BG)
+        root.columnconfigure(0, weight=1)
+        root.rowconfigure(2, weight=1)
+
+        header = tk.Frame(root, bg='#17263b', padx=20, pady=13)
+        header.grid(row=0, column=0, sticky='ew')
+        tk.Label(header, text='chatTest', bg='#17263b', fg=WHITE,
+                 font=(FONT, 17, 'bold')).pack(side='left')
+        tk.Label(header, text='PC 网络诊断助手', bg='#17263b', fg='#b8c8df',
+                 font=(FONT, 10)).pack(side='left', padx=14)
+        tk.Label(header, text=MODEL, bg='#304563', fg=WHITE,
+                 padx=10, pady=4, font=(FONT, 10)).pack(side='right')
+
+        settings = tk.Frame(root, bg=WHITE, padx=18, pady=9)
+        settings.grid(row=1, column=0, sticky='ew', padx=12, pady=(12, 0))
+        settings.columnconfigure(1, weight=1)
+        tk.Label(settings, text='API Key', bg=WHITE, fg=INK,
+                 font=(FONT, 10, 'bold')).grid(row=0, column=0, padx=(0, 10))
+        self.key = ttk.Entry(settings, show='*', font=(FONT, 11))
+        self.key.grid(row=0, column=1, sticky='ew', ipady=4)
+        self.show_key = tk.BooleanVar(value=False)
+        ttk.Checkbutton(settings, text='显示', variable=self.show_key,
+                        command=self.toggle_key).grid(row=0, column=2, padx=8)
+        self.reset_button = ttk.Button(settings, text='新会话', command=self.reset)
+        self.reset_button.grid(row=0, column=3)
+        tk.Label(settings, text='Key 仅在本次运行中使用；本地时间及累计流量可能按需发送给 DeepSeek。',
+                 bg=WHITE, fg=MUTED, font=(FONT, 9), anchor='w').grid(row=1, column=0, columnspan=4, sticky='ew', pady=(6, 0))
+
+        area = tk.Frame(root, bg=BG)
+        area.grid(row=2, column=0, sticky='nsew', padx=12, pady=8)
+        area.rowconfigure(0, weight=1)
+        area.columnconfigure(0, weight=1)
+        self.canvas = tk.Canvas(area, bg=BG, highlightthickness=0)
+        self.canvas.grid(row=0, column=0, sticky='nsew')
+        scrollbar = ttk.Scrollbar(area, orient='vertical', command=self.canvas.yview)
+        scrollbar.grid(row=0, column=1, sticky='ns')
+        self.canvas.configure(yscrollcommand=scrollbar.set)
+        self.history = tk.Frame(self.canvas, bg=BG)
+        self.window = self.canvas.create_window(0, 0, anchor='nw', window=self.history)
+        self.history.bind('<Configure>', self.update_scrollregion)
+        self.canvas.bind('<Configure>', self.resize_history)
+        for event in ('<MouseWheel>', '<Button-4>', '<Button-5>'):
+            root.bind(event, self.scroll)
+
+        composer = tk.Frame(root, bg=WHITE, padx=14, pady=10)
+        composer.grid(row=3, column=0, sticky='ew', padx=12, pady=(0, 12))
+        composer.columnconfigure(0, weight=1)
+        self.entry = tk.Text(composer, height=3, width=1, wrap='word', bg='#f8fafc',
+                             fg=INK, insertbackground=INK, font=(FONT, 11),
+                             relief='flat', padx=10, pady=8, highlightthickness=1,
+                             highlightbackground='#dbe3ed', highlightcolor=BLUE)
+        self.entry.grid(row=0, column=0, sticky='ew', padx=(0, 10))
+        self.entry.bind('<Return>', self.send)
+        self.entry.bind('<Shift-Return>', self.newline)
+        self.send_button = tk.Button(composer, text='发送', command=self.send,
+                                     bg=BLUE, fg=WHITE, activebackground='#1d4ed8',
+                                     activeforeground=WHITE, disabledforeground='#c6d7f8',
+                                     relief='flat', padx=20, pady=12, font=(FONT, 11, 'bold'))
+        self.send_button.grid(row=0, column=1, sticky='s')
+        self.status = tk.StringVar(value='就绪 · 请输入 API Key')
+        tk.Label(composer, textvariable=self.status, bg=WHITE, fg=MUTED,
+                 font=(FONT, 9)).grid(row=1, column=0, sticky='w', pady=(6, 0))
+        tk.Label(composer, text='Enter 发送 / Shift+Enter 换行', bg=WHITE, fg=MUTED,
+                 font=(FONT, 9)).grid(row=1, column=1, sticky='e', pady=(6, 0))
+        self.append('assistant', '你好！我是 PC 网络诊断助手。\n可以查询本地时间和今日累计流量。')
+        self.key.focus_set()
         root.after(50, self.poll)
 
-    def append(self, text):
-        self.history.configure(state="normal")
-        self.history.insert("end", text + "\n\n")
-        self.history.configure(state="disabled")
-        self.history.see("end")
+    def toggle_key(self):
+        self.key.configure(show='' if self.show_key.get() else '*')
+
+    def newline(self, event):
+        if not self.busy:
+            self.entry.insert('insert', '\n')
+        return 'break'
+
+    def update_scrollregion(self, event=None):
+        self.canvas.configure(scrollregion=self.canvas.bbox('all'))
+
+    def resize_history(self, event):
+        self.canvas.itemconfigure(self.window, width=event.width)
+        for role, label in self.bubbles:
+            label.configure(wraplength=self.bubble_width(role, event.width))
+
+    def bubble_width(self, role, width):
+        return max(100, int(width * (0.68 if role == 'user' else 0.78)) - 40)
+
+    def scroll(self, event):
+        widget = event.widget
+        while widget is not None and widget != self.canvas:
+            widget = getattr(widget, 'master', None)
+        if widget != self.canvas:
+            return
+        if getattr(event, 'num', None) in (4, 5):
+            delta = -1 if event.num == 4 else 1
+        else:
+            delta = -int(event.delta / 120) or (-1 if event.delta > 0 else 1)
+        self.canvas.yview_scroll(delta, 'units')
+        return 'break'
+
+    def append(self, role, text):
+        name, color, foreground = {
+            'user': ('你', BLUE, WHITE),
+            'assistant': ('Agent', WHITE, INK),
+            'tool': ('工具调用', '#dfeee9', '#24634f'),
+            'error': ('错误', '#fce8e8', '#a83030'),
+        }[role]
+        row = tk.Frame(self.history, bg=BG)
+        row.pack(fill='x', padx=12, pady=6)
+        side = 'e' if role == 'user' else 'w'
+        tk.Label(row, text=name, bg=BG, fg=MUTED, font=(FONT, 9, 'bold')).pack(anchor=side, pady=(0, 3))
+        label = tk.Label(row, text=text, bg=color, fg=foreground, justify='left', anchor='w',
+                         font=(FONT, 11 if role in ('user', 'assistant') else 10), padx=14, pady=10,
+                         wraplength=self.bubble_width(role, max(480, self.canvas.winfo_width())))
+        label.pack(anchor=side)
+        label.bind('<Button-3>', lambda event: self.copy_menu(event, text))
+        self.bubbles.append((role, label))
+        if self.scroll_job is None:
+            self.scroll_job = self.root.after_idle(self.scroll_bottom)
+
+    def copy_menu(self, event, text):
+        menu = tk.Menu(self.root, tearoff=False)
+        menu.add_command(label='复制消息', command=lambda: self.copy(text))
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    def copy(self, text):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+
+    def scroll_bottom(self):
+        self.root.update_idletasks()
+        self.scroll_job = None
+        self.update_scrollregion()
+        self.canvas.yview_moveto(1.0)
 
     def set_busy(self, busy):
         self.busy = busy
-        state = "disabled" if busy else "normal"
-        for widget in (self.entry, self.send_button, self.reset_button):
+        state = 'disabled' if busy else 'normal'
+        for widget in (self.key, self.entry, self.send_button, self.reset_button):
             widget.configure(state=state)
-        self.status.set("正在请求模型…" if busy else "就绪（回车发送）")
+        self.status.set('Agent 正在处理…' if busy else '就绪')
         if not busy:
             self.entry.focus_set()
 
     def send(self, event=None):
-        question = self.entry.get().strip()
-        if self.busy or not question:
-            return
-        self.entry.delete(0, "end")
-        self.append("你：" + question)
+        if self.busy:
+            return 'break'
+        question = self.entry.get('1.0', 'end-1c').strip()
+        if not question:
+            return 'break'
+        key = self.key.get().strip()
+        if not key:
+            self.status.set('请先在顶部输入 API Key')
+            self.key.focus_set()
+            return 'break'
+        if self.agent is None:
+            self.agent = Agent(self.llm_factory(key, MODEL), trace=self.trace)
+        else:
+            self.agent.llm.api_key = key
+        self.entry.delete('1.0', 'end')
+        self.append('user', question)
         self.set_busy(True)
         threading.Thread(target=self.ask, args=(question,), daemon=True).start()
+        return 'break'
 
     def trace(self, name, result):
-        state = "成功" if result.get("ok") else "失败"
-        self.events.put(("tool", f"[工具] {name} -> {state}"))
+        self.events.put(('tool', f"{name} · {'成功' if result.get('ok') else '失败'}"))
 
     def ask(self, question):
         # Worker thread: never access Tk widgets here.
         try:
-            self.events.put(("done", "Agent：" + self.agent.ask(question)))
+            self.events.put(('assistant', self.agent.ask(question)))
         except (RuntimeError, ValueError) as exc:
-            self.events.put(("done", "错误：" + str(exc)))
+            self.events.put(('error', str(exc)))
         except Exception:
-            self.events.put(("done", "错误：发生未知异常"))
+            self.events.put(('error', '发生未知异常'))
 
     def poll(self):
-        # UI thread: consume events from the worker.
         while True:
             try:
-                kind, text = self.events.get_nowait()
+                role, text = self.events.get_nowait()
             except queue.Empty:
                 break
-            self.append(text)
-            if kind == "done":
+            self.append(role, text)
+            if role in ('assistant', 'error'):
                 self.set_busy(False)
         self.root.after(50, self.poll)
 
     def reset(self):
         if self.busy:
             return
-        self.agent.reset()
-        self.history.configure(state="normal")
-        self.history.delete("1.0", "end")
-        self.history.configure(state="disabled")
-        self.status.set("已清空会话")
+        if self.agent is not None:
+            self.agent.reset()
+        for child in self.history.winfo_children():
+            child.destroy()
+        self.bubbles.clear()
+        self.entry.delete('1.0', 'end')
+        self.append('assistant', '已开启新会话，请输入你的问题。')
+        self.status.set('就绪')
         self.entry.focus_set()
 
 
 def main():
     root = tk.Tk()
-    root.withdraw()
-    key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
-    if not key:
-        key = (simpledialog.askstring("chatTest", "DeepSeek API Key（不保存）", show="*", parent=root) or "").strip()
-    if not key:
-        root.destroy()
-        return
-    ChatWindow(root, LLM(key, os.environ.get("DEEPSEEK_MODEL", "deepseek-flash")))
-    root.deiconify()
+    ChatWindow(root)
     root.mainloop()
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()
