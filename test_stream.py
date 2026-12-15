@@ -1,0 +1,62 @@
+import io
+import json
+import unittest
+from unittest.mock import patch
+from agent import Agent
+from llm import LLM, read_stream
+
+
+def sse(*choices, done=True):
+    chunks = ["data: " + json.dumps({"choices": [c]}, ensure_ascii=False) + "\n\n" for c in choices]
+    return io.BytesIO(("".join(chunks) + ("data: [DONE]\n\n" if done else "")).encode())
+
+
+def delta(content=None, tool_calls=None, finish=None):
+    return {"delta": {"content": content, "tool_calls": tool_calls}, "finish_reason": finish}
+
+
+class StreamTests(unittest.TestCase):
+    def test_text(self):
+        seen = []
+        result = read_stream(sse(delta("你好"), delta("世界"), delta(finish="stop")), seen.append)
+        self.assertEqual(seen, ["你好", "世界"])
+        self.assertEqual(result["content"], "你好世界")
+
+    @patch("llm.urlopen")
+    def test_tool_roundtrip(self, http):
+        first = sse(delta(tool_calls=[{"index": 0, "id": "c1", "type": "function", "function": {"name": "get_local_time", "arguments": "{"}}]),
+                    delta(tool_calls=[{"index": 0, "function": {"arguments": "}"}}]), delta(finish="tool_calls"))
+        second = sse(delta("今天"), delta("有时间数据"), delta(finish="stop"))
+        http.side_effect = [first, second]
+        model = LLM("test-key")
+        model.stream = True
+        seen = []
+        model.on_delta = seen.append
+        agent = Agent(model)
+        self.assertEqual(agent.ask("今天几号"), "今天有时间数据")
+        self.assertEqual(seen, ["今天", "有时间数据"])
+        request = json.loads(http.call_args.args[0].data)
+        self.assertTrue(request["stream"])
+        self.assertEqual(request["messages"][-1]["tool_call_id"], "c1")
+        self.assertTrue(json.loads(request["messages"][-1]["content"])["ok"])
+
+    @patch("llm.urlopen")
+    def test_nonstream(self, http):
+        http.return_value = io.BytesIO(b'{"choices":[{"finish_reason":"stop","message":{"content":"ok"}}]}')
+        model = LLM("test-key")
+        self.assertEqual(model.chat([], [])["content"], "ok")
+        self.assertFalse(json.loads(http.call_args.args[0].data)["stream"])
+
+    def test_interruption(self):
+        for response in (sse(delta("partial"), done=False), sse(delta(finish="length")),
+                         sse(delta(finish="tool_calls"))):
+            with self.assertRaises(RuntimeError):
+                read_stream(response)
+
+    def test_multiple_calls(self):
+        result = read_stream(sse(delta(tool_calls=[
+            {"index": 1, "id": "b", "function": {"name": "web_search", "arguments": '{"query":'}},
+            {"index": 0, "id": "a", "function": {"name": "get_local_time", "arguments": "{}"}}]),
+            delta(tool_calls=[{"index": 1, "function": {"arguments": '"天气"}'}}]), delta(finish="tool_calls")))
+        self.assertEqual([c["id"] for c in result["tool_calls"]], ["a", "b"])
+        self.assertEqual(json.loads(result["tool_calls"][1]["function"]["arguments"]), {"query": "天气"})

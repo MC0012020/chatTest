@@ -1,4 +1,4 @@
-# chatTest v0.3
+# chatTest v0.4
 
 最小 PC 网络诊断 Agent，Python 3.10+ 标准库，不依赖 Agent 框架。
 
@@ -11,7 +11,7 @@ git pull
 py -3.14 .\gui.py
 ```
 
-GUI 顶部输入 API Key，不保存。命令行入口仍为 main.py。
+GUI 顶部输入 API Key，不保存；默认勾选流式输出，取消则一次性显示完整回答。流式模式使用 HTTP SSE（stream=true），增量正文进入 GUI 消息队列，工具参数完整拼接后才执行，原有 Agent Loop 不变。命令行入口仍为 main.py。
 
 ## 工具
 

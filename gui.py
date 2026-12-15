@@ -25,6 +25,7 @@ class ChatWindow:
         self.busy = False
         self.bubbles = []
         self.scroll_job = None
+        self.stream_label = None
         root.title('chatTest | PC 网络助手')
         root.geometry('880x680')
         root.minsize(540, 440)
@@ -52,9 +53,12 @@ class ChatWindow:
         ttk.Checkbutton(settings, text='显示', variable=self.show_key,
                         command=self.toggle_key).grid(row=0, column=2, padx=8)
         self.reset_button = ttk.Button(settings, text='新会话', command=self.reset)
-        self.reset_button.grid(row=0, column=3)
+        self.stream_var = tk.BooleanVar(value=True)
+        self.stream_check = ttk.Checkbutton(settings, text='流式输出', variable=self.stream_var)
+        self.stream_check.grid(row=0, column=3, padx=(0, 8))
+        self.reset_button.grid(row=0, column=4)
         tk.Label(settings, text='Key 仅在本次运行中使用；按需向 DeepSeek 发送本地时间、流量、程序名及采集状态。',
-                 bg=WHITE, fg=MUTED, font=(FONT, 9), anchor='w').grid(row=1, column=0, columnspan=4, sticky='ew', pady=(6, 0))
+                 bg=WHITE, fg=MUTED, font=(FONT, 9), anchor='w').grid(row=1, column=0, columnspan=5, sticky='ew', pady=(6, 0))
 
         area = tk.Frame(root, bg=BG)
         area.grid(row=2, column=0, sticky='nsew', padx=12, pady=8)
@@ -143,10 +147,11 @@ class ChatWindow:
                          font=(FONT, 11 if role in ('user', 'assistant') else 10), padx=14, pady=10,
                          wraplength=self.bubble_width(role, max(480, self.canvas.winfo_width())))
         label.pack(anchor=side)
-        label.bind('<Button-3>', lambda event: self.copy_menu(event, text))
+        label.bind('<Button-3>', lambda event: self.copy_menu(event, label.cget('text')))
         self.bubbles.append((role, label))
         if self.scroll_job is None:
             self.scroll_job = self.root.after_idle(self.scroll_bottom)
+        return label
 
     def copy_menu(self, event, text):
         menu = tk.Menu(self.root, tearoff=False)
@@ -169,7 +174,7 @@ class ChatWindow:
     def set_busy(self, busy):
         self.busy = busy
         state = 'disabled' if busy else 'normal'
-        for widget in (self.key, self.entry, self.send_button, self.reset_button):
+        for widget in (self.key, self.entry, self.send_button, self.reset_button, self.stream_check):
             widget.configure(state=state)
         self.status.set('Agent 正在处理…' if busy else '就绪')
         if not busy:
@@ -190,11 +195,17 @@ class ChatWindow:
             self.agent = Agent(self.llm_factory(key, MODEL), trace=self.trace)
         else:
             self.agent.llm.api_key = key
+        self.agent.llm.stream = self.stream_var.get()
+        self.agent.llm.on_delta = self.stream_delta
+        self.stream_label = None
         self.entry.delete('1.0', 'end')
         self.append('user', question)
         self.set_busy(True)
         threading.Thread(target=self.ask, args=(question,), daemon=True).start()
         return 'break'
+
+    def stream_delta(self, text):
+        self.events.put(('delta', text))
 
     def trace(self, name, result):
         self.events.put(('tool', f"{name} · {'成功' if result.get('ok') else '失败'}"))
@@ -208,15 +219,37 @@ class ChatWindow:
         except Exception:
             self.events.put(('error', '发生未知异常'))
 
+    def append_delta(self, text):
+        if self.stream_label is None:
+            self.stream_label = self.append('assistant', text)
+        else:
+            self.stream_label.configure(text=self.stream_label.cget('text') + text)
+            if self.scroll_job is None:
+                self.scroll_job = self.root.after_idle(self.scroll_bottom)
+
     def poll(self):
-        while True:
+        pending = []
+        for _ in range(500):
             try:
                 role, text = self.events.get_nowait()
             except queue.Empty:
                 break
-            self.append(role, text)
+            if role == 'delta':
+                pending.append(text)
+                continue
+            if pending:
+                self.append_delta(''.join(pending))
+                pending.clear()
+            if role == 'assistant' and self.stream_label is not None:
+                self.stream_label.configure(text=text)
+            else:
+                self.append(role, text)
+            # Tool events separate model rounds. Final answer must not be duplicated.
+            self.stream_label = None
             if role in ('assistant', 'error'):
                 self.set_busy(False)
+        if pending:
+            self.append_delta(''.join(pending))
         self.root.after(50, self.poll)
 
     def reset(self):
@@ -227,6 +260,7 @@ class ChatWindow:
         for child in self.history.winfo_children():
             child.destroy()
         self.bubbles.clear()
+        self.stream_label = None
         self.entry.delete('1.0', 'end')
         self.append('assistant', '已开启新会话，请输入你的问题。')
         self.status.set('就绪')
