@@ -6,6 +6,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from agent import Agent
 from tools import execute
+from api_config import SearchConfig
 
 
 class FakeLLM:
@@ -26,7 +27,7 @@ class SearchTests(unittest.TestCase):
     def test_search_loop(self, opener):
         opener.return_value.open.return_value = io.BytesIO(json.dumps({"results": [{"title": "示例天气", "url": "https://example.com", "summary": "测试数据"}]}).encode())
         llm = FakeLLM()
-        self.assertEqual(Agent(llm).ask("枣庄天气"), "done")
+        self.assertEqual(Agent(llm, search_config=SearchConfig(api_key="fake-key-for-test")).ask("枣庄天气"), "done")
         request = opener.return_value.open.call_args.args[0]
         self.assertEqual(request.full_url, "https://api.deepseek.com/v1/tools/search")
         self.assertEqual(request.get_header("Authorization"), "Bearer fake-key-for-test")

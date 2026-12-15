@@ -3,6 +3,7 @@ import os
 from getpass import getpass
 from agent import Agent
 from llm import LLM
+from api_config import SearchConfig
 
 
 def trace(name, result):
@@ -18,8 +19,9 @@ def main():
     except ValueError as exc:
         print(exc)
         return
-    agent = Agent(llm, trace=trace)
-    print("chatTest 0.5 | " + llm.model)
+    search_key = getpass("DeepSeek 独立搜索/综合搜索 Key（留空关闭）: ").strip()
+    agent = Agent(llm, trace=trace, search_config=SearchConfig(api_key=search_key, answer_key=search_key))
+    print("chatTest 0.6 | " + llm.model)
     print("本地时间、流量、程序名及采集状态可能按需发送给 DeepSeek；不读取文件路径、连接地址或密钥作为工具结果。")
     print("输入 /reset 清空上下文；/exit 退出。")
     while True:

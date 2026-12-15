@@ -2,8 +2,18 @@
 import json
 import os
 from http.client import HTTPException
-from urllib.request import Request, urlopen
+from urllib.request import Request, build_opener, HTTPRedirectHandler
+from api_config import DEEPSEEK_CHAT, MODEL_PRESETS, validate_url
 from urllib.error import HTTPError, URLError
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def urlopen(request, timeout):
+    return build_opener(NoRedirect()).open(request, timeout=timeout)
 
 
 def check_finish(reason):
@@ -28,7 +38,7 @@ def read_stream(response, on_delta=None):
                 break
             chunk = json.loads(data)
             if chunk.get("error"):
-                raise RuntimeError("DeepSeek 流式响应报错")
+                raise RuntimeError("模型 API 流式响应报错")
             choices = chunk["choices"]
             if not choices:
                 continue
@@ -67,13 +77,17 @@ def read_stream(response, on_delta=None):
             message["tool_calls"] = [calls[i] for i in sorted(calls)]
         return message
     except (ValueError, KeyError, TypeError, AttributeError, IndexError):
-        raise RuntimeError("DeepSeek 流式响应格式不正确") from None
+        raise RuntimeError("模型 API 流式响应格式不正确") from None
 
 
 class LLM:
-    def __init__(self, api_key, model="deepseek-flash"):
+    def __init__(self, api_key, model="deepseek-flash", *, endpoint=DEEPSEEK_CHAT, protocol="DeepSeek"):
         if not api_key:
-            raise ValueError("请设置 DEEPSEEK_API_KEY")
+            raise ValueError("请输入主模型 API Key")
+        if protocol not in MODEL_PRESETS:
+            raise ValueError("不支持的模型协议")
+        self.endpoint = validate_url(endpoint)
+        self.protocol = protocol
         self.api_key = api_key
         self.model = model
         self.stream = False
@@ -90,12 +104,13 @@ class LLM:
             "messages": messages,
             "tools": tools,
             "tool_choice": "auto",
-            "thinking": {"type": "disabled"},
             "stream": self.stream,
             "max_tokens": 2048,
         }
+        if self.protocol in ("DeepSeek", "GLM"):
+            payload["thinking"] = {"type": "disabled"}
         request = Request(
-            "https://api.deepseek.com/chat/completions",
+            self.endpoint,
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             headers={"Authorization": "Bearer " + self.api_key,
                      "Content-Type": "application/json"},
@@ -110,8 +125,8 @@ class LLM:
             check_finish(choice["finish_reason"])
             return choice["message"]
         except HTTPError as exc:
-            raise RuntimeError(f"DeepSeek HTTP {exc.code}，检查密钥、余额或限流") from None
+            raise RuntimeError(f"模型 API HTTP {exc.code}，检查密钥、余额或限流") from None
         except (URLError, OSError, HTTPException):
-            raise RuntimeError("DeepSeek 连接失败或超时，请检查网络") from None
+            raise RuntimeError("模型 API 连接失败或超时，请检查网络") from None
         except (ValueError, KeyError, IndexError, TypeError):
-            raise RuntimeError("DeepSeek 响应格式不正确") from None
+            raise RuntimeError("模型 API 响应格式不正确") from None

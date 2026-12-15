@@ -2,11 +2,12 @@
 import json
 from datetime import datetime
 from search_answer import web_search_answer
+from api_config import DEEPSEEK_SEARCH, SEARCH_PRESETS, SearchConfig, validate_url
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 
 BASE_URL = "http://127.0.0.1:18765"
-SEARCH_URL = "https://api.deepseek.com/v1/tools/search"
+SEARCH_URL = DEEPSEEK_SEARCH
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -112,16 +113,27 @@ def get_local_time():
     return {"ok": True, "local_time": datetime.now().astimezone().isoformat()}
 
 
-def web_search(query, *, api_key=None):
-    """Search public webpages using the same DeepSeek credential."""
+def web_search(query, *, api_key=None, endpoint=SEARCH_URL, protocol="DeepSeek Search"):
+    """Search public webpages using the independently configured credential."""
     if not isinstance(query, str) or not 1 <= len(query.strip()) <= 128:
         return {"ok": False, "error": "搜索词必须为1至128个字符"}
     if not api_key:
-        return {"ok": False, "error": "缺少DeepSeek API Key"}
+        return {"ok": False, "error": "缺少独立搜索 API Key"}
     if api_key in query:
         return {"ok": False, "error": "搜索词不能包含密钥"}
-    request = Request(SEARCH_URL, method="POST",
-        data=json.dumps({"query": query.strip(), "count": 5, "need_content": False}, ensure_ascii=False).encode("utf-8"),
+    try:
+        endpoint = validate_url(endpoint)
+        if protocol not in SEARCH_PRESETS:
+            raise ValueError("不支持的搜索协议")
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    if protocol == "Tavily Search":
+        payload = {"query": query.strip(), "max_results": 5, "search_depth": "basic",
+                   "include_answer": False, "include_raw_content": False}
+    else:
+        payload = {"query": query.strip(), "count": 5, "need_content": False}
+    request = Request(endpoint, method="POST",
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"})
     try:
         with build_opener(NoRedirect()).open(request, timeout=30) as response:
@@ -140,6 +152,8 @@ def web_search(query, *, api_key=None):
             if not row["url"].startswith(("https://", "http://")):
                 continue
             item = {k: row[k][:limit] for k, limit in (("title", 300), ("url", 2048), ("summary", 1200), ("snippet", 400), ("date", 64)) if isinstance(row.get(k), str)}
+            if protocol == "Tavily Search" and isinstance(row.get("content"), str):
+                item["summary"] = row["content"][:1200]
             results.append(item)
         return {"ok": True, "query": query.strip(), "results": results}
     except HTTPError as exc:
@@ -163,7 +177,7 @@ REGISTRY = {
         "parameters": {"type": "object", "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 128}}, "required": ["query"], "additionalProperties": False},
     }}, web_search_answer),
     "web_search": ({"type": "function", "function": {
-        "name": "web_search", "description": "独立网页搜索API，返回原始搜索摘要及链接，适合需要原始资料、比较来源或进一步处理的任务；成功搜索按次收费。不用于本地数据或简单常识，不传私有数据或密钥。",
+        "name": "web_search", "description": "独立网页搜索API，返回原始搜索摘要及链接，适合需要原始资料、比较来源或进一步处理的任务；可能按次收费。不用于本地数据或简单常识，不传私有数据或密钥。",
         "parameters": {"type": "object", "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 128, "description": "具体搜索词，必要时包含城市和日期"}}, "required": ["query"], "additionalProperties": False},
     }}, web_search),
     "get_daily_traffic": (schema("get_daily_traffic", "查询今日累计代理、直连、未归类上传下载字节数，不用于查询实时网速"), get_daily_traffic),
@@ -174,11 +188,12 @@ REGISTRY = {
 }
 
 
-def schemas():
-    return [entry[0] for entry in REGISTRY.values()]
+def schemas(search_config=None):
+    config = search_config or SearchConfig()
+    return [entry[0] for name, entry in REGISTRY.items() if config.enabled(name)]
 
 
-def execute(name, arguments, *, api_key=None):
+def execute(name, arguments, *, api_key=None, search_config=None):
     if not isinstance(name, str) or name not in REGISTRY:
         return {"ok": False, "error": "工具不在白名单"}
     try:
@@ -190,7 +205,20 @@ def execute(name, arguments, *, api_key=None):
     if name in ("web_search", "web_search_answer"):
         if set(args) != {"query"}:
             return {"ok": False, "error": "搜索工具仅接受query参数"}
-        return REGISTRY[name][1](args["query"], api_key=api_key)
+        if search_config is None:
+            # Explicit legacy direct calls only; Agent always supplies its config.
+            return REGISTRY[name][1](args["query"], api_key=api_key)
+        if not search_config.enabled(name):
+            return {"ok": False, "error": "搜索工具未配置"}
+        query = args["query"]
+        if isinstance(query, str) and any(k and k in query for k in
+                (api_key, search_config.api_key, search_config.answer_key)):
+            return {"ok": False, "error": "搜索词不能包含密钥"}
+        if name == "web_search":
+            return web_search(query, api_key=search_config.api_key,
+                              endpoint=search_config.endpoint, protocol=search_config.protocol)
+        return web_search_answer(query, api_key=search_config.answer_key,
+                                 endpoint=search_config.answer_endpoint, model=search_config.answer_model)
     if args:
         return {"ok": False, "error": "该工具不接受参数"}
     return REGISTRY[name][1]()

@@ -1,36 +1,27 @@
-# chatTest v0.5
+# chatTest v0.6
 
-最小 PC 网络诊断 Agent，Python 3.10+ 标准库，不依赖 Agent 框架。
+Python 3.10+，标准库实现的 PC 网络诊断 Agent。
 
-## 运行（Windows PowerShell）
-
-先将 PcTrafficMonitor 更新至 V3.13.23 或更新版本并运行，再执行：
+## 运行
 
 ```powershell
 git pull
 py -3.14 .\gui.py
 ```
 
-GUI 顶部输入 API Key，不保存；默认勾选流式输出，取消则一次性显示完整回答。流式模式使用 HTTP SSE（stream=true），增量正文进入 GUI 消息队列，工具参数完整拼接后才执行，原有 Agent Loop 不变。命令行入口仍为 main.py。
+顶部输入主模型 Key，点击「配置」展开：
 
-## 工具
+- 主模型：DeepSeek / GLM / OpenAI compatible（Chat Completions），可修改完整 API URL、模型名和 Key。切换协议会清空主模型 Key；修改主模型配置后自动开启新会话。
+- 独立搜索：DeepSeek Search 或 Tavily Search，分别设置 URL 和搜索 Key。使用 web_search 工具，返回摘要和链接。
+- 综合搜索：DeepSeek 服务端搜索协议，单独设置 Chat Completions URL、模型和 Key。使用 web_search_answer 工具，额外调用模型。
+- 搜索 Key 留空时对应工具不注册，不自动借用主模型 Key。若两者均使用 DeepSeek，可手动填同一个 Key。
+- 默认流式输出，可取消。Key 及配置仅保留于本次运行内存，不写文件。
 
-- get_local_time：本地日期时间。
-- get_daily_traffic：今日累计字节。
-- get_live_traffic：最近采样期上下行速率。
-- get_top_processes：实时流量排名前20程序。
-- get_monitor_status：ETW及代理状态。
-- web_search(query)：独立搜索API，返回最多5条带来源的原始搜索摘要，按次收费。
-- web_search_answer(query)：单独调用 DeepSeek 模型，声明服务端搜索工具，返回综合回答及来源。服务端搜索不单独收费，但模型 Token 仍计费。
+配置 URL 时请使用可信服务地址；除本机回环外必须 HTTPS。模型须支持所选 Chat Completions 参数及 function calling；不是所有兼容模型都支持工具。未实现 Responses / Claude Messages 等其他协议。
 
-前三个流量相关接口与状态接口均通过本机 HTTP（127.0.0.1:18765）读取内存快照，不再读取 daily.json。累计和速率共用 /api/traffic；排名 /api/processes；状态 /api/status。接口不可用明确报错，不返回假数据。速率单位字节/秒，null 代表不可用；排名不代表今日累计。
+## 工具与数据
 
-## 架构
-
-gui.py / main.py → agent.py → llm.py → DeepSeek API
-agent.py → tools.py → 本地 HTTP API / 系统时间
-
-每次发送 messages 与工具定义，模型自主选择工具，Agent 执行并回传结果，最多6轮。新增客户端联网搜索工具：模型返回 web_search 工具调用，tools.py 使用现有 DeepSeek Key 请求 POST https://api.deepseek.com/v1/tools/search，再将结果交回模型。无需额外 Key；该独立接口按成功搜索计费（官方文档当前为5元/1000次），模型 token 费用另计。服务端搜索由 search_answer.py 封装，与普通 function tools 分开请求；主模型自主选择两种方式，默认优先综合搜索，需原始资料时才使用独立搜索。两种方式均使用 DeepSeek Key。搜索仅用于公开信息，非保证实时的天气数据。工具结果中的本地时间、流量、程序名及采集状态可能发送给 DeepSeek，不传文件路径、目标地址及本地接口密钥。
+get_local_time、get_daily_traffic、get_live_traffic、get_top_processes、get_monitor_status，以及按配置启用的两个搜索工具。流量软件 V3.13.23+ 通过本机 HTTP（127.0.0.1:18765）提供内存快照。诊断数据按需发送至所选模型；搜索只发送公开查询词，可能产生服务费用。CLI main.py 保留 DeepSeek，额外输入可选搜索 Key。
 
 ## 测试
 
@@ -38,4 +29,4 @@ agent.py → tools.py → 本地 HTTP API / 系统时间
 py -3.14 -m unittest -v
 ```
 
-使用模拟模型、模拟搜索响应与本机模拟 HTTP 服务，无需真实 API Key。真实 Windows 采集和 DeepSeek 联调需用户验证。
+模拟模型、搜索响应与本机 HTTP 服务，不需要真实 Key。真实服务与 Windows GUI 需实机验证。
