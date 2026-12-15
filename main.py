@@ -19,7 +19,7 @@ def main():
         print(exc)
         return
     agent = Agent(llm, trace=trace)
-    print("chatTest 0.4 | " + llm.model)
+    print("chatTest 0.5 | " + llm.model)
     print("本地时间、流量、程序名及采集状态可能按需发送给 DeepSeek；不读取文件路径、连接地址或密钥作为工具结果。")
     print("输入 /reset 清空上下文；/exit 退出。")
     while True:

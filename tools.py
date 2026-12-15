@@ -1,6 +1,7 @@
 """Read-only local HTTP tools; the model selects names, Python executes."""
 import json
 from datetime import datetime
+from search_answer import web_search_answer
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 
@@ -157,8 +158,12 @@ def schema(name, description):
 
 
 REGISTRY = {
+    "web_search_answer": ({"type": "function", "function": {
+        "name": "web_search_answer", "description": "使用DeepSeek服务端联网搜索，返回综合回答和引用。适合直接查询天气、新闻及需要归纳公开资料的问题；搜索不单独计费但消耗模型Token。不要传私有电脑数据或密钥。",
+        "parameters": {"type": "object", "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 128}}, "required": ["query"], "additionalProperties": False},
+    }}, web_search_answer),
     "web_search": ({"type": "function", "function": {
-        "name": "web_search", "description": "搜索公开互联网信息，包括天气、新闻、最新资料；不用于本地电脑数据或简单常识。查询词不得包含密钥或私有数据。",
+        "name": "web_search", "description": "独立网页搜索API，返回原始搜索摘要及链接，适合需要原始资料、比较来源或进一步处理的任务；成功搜索按次收费。不用于本地数据或简单常识，不传私有数据或密钥。",
         "parameters": {"type": "object", "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 128, "description": "具体搜索词，必要时包含城市和日期"}}, "required": ["query"], "additionalProperties": False},
     }}, web_search),
     "get_daily_traffic": (schema("get_daily_traffic", "查询今日累计代理、直连、未归类上传下载字节数，不用于查询实时网速"), get_daily_traffic),
@@ -182,7 +187,7 @@ def execute(name, arguments, *, api_key=None):
             return {"ok": False, "error": "参数必须为JSON对象"}
     except (ValueError, TypeError):
         return {"ok": False, "error": "参数不是有效JSON对象"}
-    if name == "web_search":
+    if name in ("web_search", "web_search_answer"):
         if set(args) != {"query"}:
             return {"ok": False, "error": "搜索工具仅接受query参数"}
         return REGISTRY[name][1](args["query"], api_key=api_key)
