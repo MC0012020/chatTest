@@ -92,7 +92,7 @@ class ChatWindow:
                  font=(FONT, 9)).grid(row=1, column=0, sticky='w', pady=(6, 0))
         tk.Label(composer, text='Enter 发送 / Shift+Enter 换行', bg=WHITE, fg=MUTED,
                  font=(FONT, 9)).grid(row=1, column=1, sticky='e', pady=(6, 0))
-        self.append('assistant', '你好！我是 PC 网络诊断助手。\n可查询本地时间、实时网速、今日累计流量、进程排名及采集状态。')
+        self.append('assistant', '你好！我是 PC 网络诊断助手。\n可查询本地时间、实时网速、今日累计流量、进程排名、采集状态及公开互联网信息。')
         self.key.focus_set()
         root.after(50, self.poll)
 

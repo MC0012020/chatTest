@@ -5,6 +5,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 
 BASE_URL = "http://127.0.0.1:18765"
+SEARCH_URL = "https://api.deepseek.com/v1/tools/search"
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -110,6 +111,44 @@ def get_local_time():
     return {"ok": True, "local_time": datetime.now().astimezone().isoformat()}
 
 
+def web_search(query, *, api_key=None):
+    """Search public webpages using the same DeepSeek credential."""
+    if not isinstance(query, str) or not 1 <= len(query.strip()) <= 128:
+        return {"ok": False, "error": "搜索词必须为1至128个字符"}
+    if not api_key:
+        return {"ok": False, "error": "缺少DeepSeek API Key"}
+    if api_key in query:
+        return {"ok": False, "error": "搜索词不能包含密钥"}
+    request = Request(SEARCH_URL, method="POST",
+        data=json.dumps({"query": query.strip(), "count": 5, "need_content": False}, ensure_ascii=False).encode("utf-8"),
+        headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"})
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=30) as response:
+            raw = response.read(262145)
+        if len(raw) > 262144:
+            raise ValueError("oversize search response")
+        rows = json.loads(raw)["results"]
+        if not isinstance(rows, list):
+            raise ValueError("invalid results")
+        results = []
+        for row in rows[:5]:
+            if not isinstance(row, dict):
+                raise ValueError("invalid result")
+            if not all(isinstance(row.get(k), str) for k in ("title", "url")):
+                raise ValueError("invalid source")
+            if not row["url"].startswith(("https://", "http://")):
+                continue
+            item = {k: row[k][:limit] for k, limit in (("title", 300), ("url", 2048), ("summary", 1200), ("snippet", 400), ("date", 64)) if isinstance(row.get(k), str)}
+            results.append(item)
+        return {"ok": True, "query": query.strip(), "results": results}
+    except HTTPError as exc:
+        return {"ok": False, "error": f"搜索接口 HTTP {exc.code}"}
+    except (URLError, OSError, TimeoutError):
+        return {"ok": False, "error": "搜索接口连接失败或超时"}
+    except (ValueError, KeyError, TypeError):
+        return {"ok": False, "error": "搜索接口数据格式异常"}
+
+
 def schema(name, description):
     return {"type": "function", "function": {
         "name": name, "description": description,
@@ -118,6 +157,10 @@ def schema(name, description):
 
 
 REGISTRY = {
+    "web_search": ({"type": "function", "function": {
+        "name": "web_search", "description": "搜索公开互联网信息，包括天气、新闻、最新资料；不用于本地电脑数据或简单常识。查询词不得包含密钥或私有数据。",
+        "parameters": {"type": "object", "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 128, "description": "具体搜索词，必要时包含城市和日期"}}, "required": ["query"], "additionalProperties": False},
+    }}, web_search),
     "get_daily_traffic": (schema("get_daily_traffic", "查询今日累计代理、直连、未归类上传下载字节数，不用于查询实时网速"), get_daily_traffic),
     "get_live_traffic": (schema("get_live_traffic", "查询当前采样的代理、直连、未归类上下行网速，单位字节/秒，null 表示不可用"), get_live_traffic),
     "get_top_processes": (schema("get_top_processes", "查询当前采样期流量速率排名前20的程序名称及上下行速率，不是今日累计排名"), get_top_processes),
@@ -130,13 +173,19 @@ def schemas():
     return [entry[0] for entry in REGISTRY.values()]
 
 
-def execute(name, arguments):
+def execute(name, arguments, *, api_key=None):
     if not isinstance(name, str) or name not in REGISTRY:
         return {"ok": False, "error": "工具不在白名单"}
     try:
         args = json.loads(arguments)
-        if type(args) is not dict or args:
-            return {"ok": False, "error": "该工具不接受参数"}
+        if type(args) is not dict:
+            return {"ok": False, "error": "参数必须为JSON对象"}
     except (ValueError, TypeError):
         return {"ok": False, "error": "参数不是有效JSON对象"}
+    if name == "web_search":
+        if set(args) != {"query"}:
+            return {"ok": False, "error": "搜索工具仅接受query参数"}
+        return REGISTRY[name][1](args["query"], api_key=api_key)
+    if args:
+        return {"ok": False, "error": "该工具不接受参数"}
     return REGISTRY[name][1]()
