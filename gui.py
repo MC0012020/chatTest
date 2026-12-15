@@ -6,7 +6,8 @@ from tkinter import ttk
 
 from agent import Agent
 from llm import LLM
-from config_panel import ConfigPanel
+from api_config import APIConfig
+from config_panel import ConfigDialog
 
 BG = '#eef2f7'
 WHITE = '#ffffff'
@@ -14,7 +15,6 @@ INK = '#17263b'
 MUTED = '#64748b'
 BLUE = '#2563eb'
 FONT = 'Microsoft YaHei UI'
-MODEL = 'deepseek-flash'
 
 
 class ChatWindow:
@@ -23,6 +23,7 @@ class ChatWindow:
         self.llm_factory = llm_factory
         self.agent = None
         self.model_identity = None
+        self.api_config = APIConfig()
         self.events = queue.Queue()
         self.busy = False
         self.bubbles = []
@@ -41,32 +42,20 @@ class ChatWindow:
                  font=(FONT, 17, 'bold')).pack(side='left')
         tk.Label(header, text='PC 网络诊断助手', bg='#17263b', fg='#b8c8df',
                  font=(FONT, 10)).pack(side='left', padx=14)
-        self.model_label = tk.Label(header, text=MODEL, bg='#304563', fg=WHITE,
-                 padx=10, pady=4, font=(FONT, 10))
-        self.model_label.pack(side='right')
 
         settings = tk.Frame(root, bg=WHITE, padx=18, pady=9)
         settings.grid(row=1, column=0, sticky='ew', padx=12, pady=(12, 0))
-        settings.columnconfigure(1, weight=1)
-        tk.Label(settings, text='模型 Key', bg=WHITE, fg=INK,
-                 font=(FONT, 10, 'bold')).grid(row=0, column=0, padx=(0, 10))
-        self.key = ttk.Entry(settings, show='*', font=(FONT, 11))
-        self.key.grid(row=0, column=1, sticky='ew', ipady=4)
-        self.show_key = tk.BooleanVar(value=False)
-        ttk.Checkbutton(settings, text='显示', variable=self.show_key,
-                        command=self.toggle_key).grid(row=0, column=2, padx=8)
-        self.reset_button = ttk.Button(settings, text='新会话', command=self.reset)
+        settings.columnconfigure(0, weight=1)
+        self.config_status = tk.StringVar(value='API 未配置')
+        tk.Label(settings, textvariable=self.config_status, bg=WHITE, fg=MUTED,
+                 font=(FONT, 10), anchor='w').grid(row=0, column=0, sticky='ew')
         self.stream_var = tk.BooleanVar(value=True)
         self.stream_check = ttk.Checkbutton(settings, text='流式输出', variable=self.stream_var)
-        self.stream_check.grid(row=0, column=3, padx=(0, 8))
-        self.reset_button.grid(row=0, column=4)
-        self.config_button = ttk.Button(settings, text='配置 ▾', command=self.toggle_config)
-        self.config_button.grid(row=0, column=5, padx=(6, 0))
-        tk.Label(settings, text='Key 仅在本次运行中使用；本地诊断数据按需发送给所选模型。',
-                 bg=WHITE, fg=MUTED, font=(FONT, 9), anchor='w').grid(row=1, column=0, columnspan=6, sticky='ew', pady=(6, 0))
-        self.config_panel = ConfigPanel(settings, self.key)
-        self.config_panel.grid(row=2, column=0, columnspan=6, sticky='ew')
-        self.config_panel.grid_remove()
+        self.stream_check.grid(row=0, column=1, padx=(8, 12))
+        self.reset_button = ttk.Button(settings, text='新会话', command=self.reset)
+        self.reset_button.grid(row=0, column=2, padx=(0, 8))
+        self.config_button = ttk.Button(settings, text='配置', command=self.open_config)
+        self.config_button.grid(row=0, column=3)
 
         area = tk.Frame(root, bg=BG)
         area.grid(row=2, column=0, sticky='nsew', padx=12, pady=8)
@@ -99,31 +88,37 @@ class ChatWindow:
                                      activeforeground=WHITE, disabledforeground='#c6d7f8',
                                      relief='flat', padx=20, pady=12, font=(FONT, 11, 'bold'))
         self.send_button.grid(row=0, column=1, sticky='s')
-        self.status = tk.StringVar(value='就绪 · 请输入 API Key')
+        self.status = tk.StringVar(value='就绪 · 请在配置中填写主模型 Key')
         tk.Label(composer, textvariable=self.status, bg=WHITE, fg=MUTED,
                  font=(FONT, 9)).grid(row=1, column=0, sticky='w', pady=(6, 0))
         tk.Label(composer, text='Enter 发送 / Shift+Enter 换行', bg=WHITE, fg=MUTED,
                  font=(FONT, 9)).grid(row=1, column=1, sticky='e', pady=(6, 0))
         self.append('assistant', '你好！我是 PC 网络诊断助手。\n可查询本地时间、流量和采集状态；配置搜索服务后可联网查询。')
-        self.key.focus_set()
+        self.entry.focus_set()
         root.after(50, self.poll)
 
-    def toggle_config(self):
-        if self.config_panel.winfo_manager():
-            self.config_panel.grid_remove()
-            self.config_button.configure(text='配置 ▾')
-            self.root.minsize(540, 440)
-        else:
-            self.config_panel.grid()
-            self.config_button.configure(text='配置 ▴')
-            self.root.update_idletasks()
-            height = max(680, self.config_panel.winfo_reqheight() + 390)
-            self.root.minsize(680, height)
-            if self.root.winfo_height() < height or self.root.winfo_width() < 680:
-                self.root.geometry(f"{max(680, self.root.winfo_width())}x{max(height, self.root.winfo_height())}")
-
-    def toggle_key(self):
-        self.key.configure(show='' if self.show_key.get() else '*')
+    def open_config(self):
+        if self.busy:
+            return
+        dialog = ConfigDialog(self.root, self.api_config)
+        self.root.wait_window(dialog)
+        if dialog.result is None:
+            return
+        config = dialog.result
+        identity = (config.protocol, config.endpoint, config.model, config.api_key)
+        if self.agent is not None and identity != self.model_identity:
+            self.agent = None
+            self.model_identity = None
+            for child in self.history.winfo_children():
+                child.destroy()
+            self.bubbles.clear()
+            self.stream_label = None
+            self.append('assistant', '主模型配置已变化，已开启新会话。')
+        self.api_config = config
+        enabled = int(bool(config.search.api_key)) + int(bool(config.search.answer_key))
+        self.config_status.set(f'API 已配置 · 搜索 {enabled}/2' if config.api_key else 'API 未配置')
+        self.status.set('就绪' if config.api_key else '请配置主模型 Key')
+        self.entry.focus_set()
 
     def newline(self, event):
         if not self.busy:
@@ -196,9 +191,8 @@ class ChatWindow:
     def set_busy(self, busy):
         self.busy = busy
         state = 'disabled' if busy else 'normal'
-        for widget in (self.key, self.entry, self.send_button, self.reset_button, self.stream_check, self.config_button):
+        for widget in (self.entry, self.send_button, self.reset_button, self.stream_check, self.config_button):
             widget.configure(state=state)
-        self.config_panel.set_busy(busy)
         self.status.set('Agent 正在处理…' if busy else '就绪')
         if not busy:
             self.entry.focus_set()
@@ -209,13 +203,14 @@ class ChatWindow:
         question = self.entry.get('1.0', 'end-1c').strip()
         if not question:
             return 'break'
-        key = self.key.get().strip()
-        if not key:
-            self.status.set('请先在顶部输入 API Key')
-            self.key.focus_set()
+        config = self.api_config
+        if not config.api_key:
+            self.status.set('请先配置主模型 API Key')
+            self.open_config()
             return 'break'
         try:
-            protocol, endpoint, model, search = self.config_panel.read()
+            config.validate()
+            protocol, endpoint, model, key, search = config.protocol, config.endpoint, config.model, config.api_key, config.search
             identity = (protocol, endpoint, model, key)
             if self.agent is None or identity != self.model_identity:
                 llm = self.llm_factory(key, model, endpoint=endpoint, protocol=protocol)
@@ -232,9 +227,6 @@ class ChatWindow:
         except ValueError as exc:
             self.status.set(str(exc))
             return 'break'
-        self.model_label.configure(text=model)
-        if self.config_panel.winfo_manager():
-            self.toggle_config()
         self.agent.llm.stream = self.stream_var.get()
         self.agent.llm.on_delta = self.stream_delta
         self.stream_label = None

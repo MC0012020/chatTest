@@ -48,3 +48,21 @@ class SearchConfig:
         if name == "web_search_answer":
             return bool(self.answer_key)
         return True
+
+
+@dataclass(frozen=True)
+class APIConfig:
+    protocol: str = "DeepSeek"
+    endpoint: str = DEEPSEEK_CHAT
+    model: str = "deepseek-flash"
+    api_key: str = field(default="", repr=False)
+    search: SearchConfig = field(default_factory=SearchConfig)
+
+    def validate(self):
+        if self.protocol not in MODEL_PRESETS:
+            raise ValueError("不支持的模型协议")
+        validate_url(self.endpoint)
+        if not self.model:
+            raise ValueError("请输入模型名称")
+        self.search.validate()
+        return self

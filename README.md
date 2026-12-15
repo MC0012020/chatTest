@@ -1,4 +1,4 @@
-# chatTest v0.6
+# chatTest v0.7
 
 Python 3.10+，标准库实现的 PC 网络诊断 Agent。
 
@@ -9,7 +9,7 @@ git pull
 py -3.14 .\gui.py
 ```
 
-顶部输入主模型 Key，点击「配置」展开：
+点击顶部「配置」打开独立弹窗，三个 API 分区统一配置。确定后立即生效，取消或关闭不修改配置；主窗口不再显示固定模型名。
 
 - 主模型：DeepSeek / GLM / OpenAI compatible（Chat Completions），可修改完整 API URL、模型名和 Key。切换协议会清空主模型 Key；修改主模型配置后自动开启新会话。
 - 独立搜索：DeepSeek Search 或 Tavily Search，分别设置 URL 和搜索 Key。使用 web_search 工具，返回摘要和链接。
