@@ -7,6 +7,9 @@ from api_config import SearchConfig
 
 
 def trace(name, result):
+    if result.get("state") == "started":
+        print(f"[工具] {name} -> 执行中")
+        return
     print(f"[工具] {name} -> {'成功' if result.get('ok') else '失败'}")
 
 
