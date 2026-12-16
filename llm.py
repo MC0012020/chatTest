@@ -1,6 +1,7 @@
 """DeepSeek Chat Completions adapter, including SSE streaming."""
 import json
 import os
+import re
 import time
 from http.client import HTTPException
 from urllib.request import Request, build_opener, HTTPRedirectHandler
@@ -21,6 +22,36 @@ def urlopen(request, timeout):
 def check_finish(reason):
     if reason not in ("stop", "tool_calls"):
         raise RuntimeError("模型输出未正常结束：" + str(reason))
+
+
+def _provider_error_details(body, api_key=""):
+    """Extract safe provider error fields without exposing credentials or raw bodies."""
+    try:
+        payload = json.loads(body.decode("utf-8", errors="replace"))
+    except (ValueError, TypeError):
+        return None, None
+
+    if not isinstance(payload, dict):
+        return None, None
+    error = payload.get("error", payload)
+    if not isinstance(error, dict):
+        return None, None
+
+    code = error.get("code", error.get("error_code"))
+    message = error.get("message", error.get("msg", error.get("detail")))
+    if code is not None:
+        code = str(code)[:32]
+    if isinstance(message, str):
+        message = message.replace(api_key, "[已隐藏]") if api_key else message
+        message = re.sub(r"(?i)bearer\s+[^\s,;]+", "Bearer [已隐藏]", message)
+        message = re.sub(
+            r"(?i)\b(?:sk|tvly)-[a-z0-9._-]{8,}\b",
+            "[已隐藏]", message
+        )
+        message = re.sub(r"[\r\n\t]+", " ", message).strip()[:240]
+    else:
+        message = None
+    return code, message
 
 
 def read_stream(response, on_delta=None, on_status=None):
@@ -159,9 +190,25 @@ class LLM:
                         int((time.monotonic() - started) * 1000))
             return message
         except HTTPError as exc:
-            logger.warning("model request failed http_status=%d elapsed_ms=%d",
-                           exc.code, int((time.monotonic() - started) * 1000))
-            raise RuntimeError(f"模型 API HTTP {exc.code}，检查密钥、余额或限流") from None
+            error_body = exc.read(8192)
+            provider_code, provider_message = _provider_error_details(
+                error_body, self.api_key
+            )
+            logger.warning(
+                "model request failed http_status=%d provider_code=%s provider_message=%s elapsed_ms=%d",
+                exc.code, provider_code or "none",
+                provider_message or "none",
+                int((time.monotonic() - started) * 1000),
+            )
+            detail = ""
+            if provider_code or provider_message:
+                detail = "；" + " ".join(
+                    part for part in (
+                        f"业务码 {provider_code}" if provider_code else "",
+                        provider_message or "",
+                    ) if part
+                )
+            raise RuntimeError(f"模型 API HTTP {exc.code}{detail}") from None
         except (URLError, OSError, HTTPException) as exc:
             logger.warning("model request failed error_type=%s elapsed_ms=%d",
                            type(exc).__name__, int((time.monotonic() - started) * 1000))
