@@ -27,26 +27,16 @@ class SearchConfig:
     protocol: str = "DeepSeek Search"
     endpoint: str = DEEPSEEK_SEARCH
     api_key: str = field(default="", repr=False)
-    answer_endpoint: str = DEEPSEEK_CHAT
-    answer_model: str = "deepseek-flash"
-    answer_key: str = field(default="", repr=False)
-
     def validate(self):
         if self.protocol not in SEARCH_PRESETS:
             raise ValueError("不支持的搜索协议")
         if self.api_key:
             validate_url(self.endpoint)
-        if self.answer_key:
-            validate_url(self.answer_endpoint)
-            if not self.answer_model:
-                raise ValueError("请输入综合搜索模型名称")
         return self
 
     def enabled(self, name):
         if name == "web_search":
             return bool(self.api_key)
-        if name == "web_search_answer":
-            return bool(self.answer_key)
         return True
 
 

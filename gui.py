@@ -115,8 +115,7 @@ class ChatWindow:
             self.stream_label = None
             self.append('assistant', '主模型配置已变化，已开启新会话。')
         self.api_config = config
-        enabled = int(bool(config.search.api_key)) + int(bool(config.search.answer_key))
-        self.config_status.set(f'API 已配置 · 搜索 {enabled}/2' if config.api_key else 'API 未配置')
+        self.config_status.set(('API 已配置 · 搜索已启用' if config.search.api_key else 'API 已配置 · 搜索未配置') if config.api_key else 'API 未配置')
         self.status.set('就绪' if config.api_key else '请配置主模型 Key')
         self.entry.focus_set()
 

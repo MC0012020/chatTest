@@ -1,4 +1,4 @@
-# chatTest v0.7
+# chatTest v0.8
 
 Python 3.10+，标准库实现的 PC 网络诊断 Agent。
 
@@ -9,19 +9,26 @@ git pull
 py -3.14 .\gui.py
 ```
 
-点击顶部「配置」打开独立弹窗，三个 API 分区统一配置。确定后立即生效，取消或关闭不修改配置；主窗口不再显示固定模型名。
+点击顶部「配置」打开弹窗，只配置两组服务：
 
-- 主模型：DeepSeek / GLM / OpenAI compatible（Chat Completions），可修改完整 API URL、模型名和 Key。切换协议会清空主模型 Key；修改主模型配置后自动开启新会话。
-- 独立搜索：DeepSeek Search 或 Tavily Search，分别设置 URL 和搜索 Key。使用 web_search 工具，返回摘要和链接。
-- 综合搜索：DeepSeek 服务端搜索协议，单独设置 Chat Completions URL、模型和 Key。使用 web_search_answer 工具，额外调用模型。
-- 搜索 Key 留空时对应工具不注册，不自动借用主模型 Key。若两者均使用 DeepSeek，可手动填同一个 Key。
-- 默认流式输出，可取消。Key 及配置仅保留于本次运行内存，不写文件。
+- 主模型（必需）：DeepSeek / GLM / OpenAI compatible（Chat Completions），设置完整 API URL、模型名和 Key。
+- 独立网页搜索（可选）：DeepSeek Search 或 Tavily Search，设置搜索 API URL 和独立 Key。对应唯一搜索工具为 `web_search`，返回网页摘要和链接；由主模型决定何时调用。
+- 搜索 Key 留空时，`web_search` 不会提供给模型。不会自动借用主模型 Key。
+- 不再调用第二个大模型，不再提供 DeepSeek 服务端综合搜索；`deepseek_web_search` 是 DeepSeek API 的内置搜索工具类型，不是本项目的本地工具，本版本不使用。
+- 确定后应用，取消不修改；Key 只保存在本次运行内存，不写文件。
 
-配置 URL 时请使用可信服务地址；除本机回环外必须 HTTPS。模型须支持所选 Chat Completions 参数及 function calling；不是所有兼容模型都支持工具。未实现 Responses / Claude Messages 等其他协议。
+## 工具列表
 
-## 工具与数据
+1. `get_local_time`：读取本机时间。
+2. `get_daily_traffic`：读取今日累计流量。
+3. `get_live_traffic`：读取当前上下行速率。
+4. `get_top_processes`：读取当前进程流量排名。
+5. `get_monitor_status`：读取采集及代理状态。
+6. `web_search`：调用配置的独立搜索服务（Tavily 或 DeepSeek Search），返回网页资料。只有配置搜索 Key 时才注册。
 
-get_local_time、get_daily_traffic、get_live_traffic、get_top_processes、get_monitor_status，以及按配置启用的两个搜索工具。流量软件 V3.13.23+ 通过本机 HTTP（127.0.0.1:18765）提供内存快照。诊断数据按需发送至所选模型；搜索只发送公开查询词，可能产生服务费用。CLI main.py 保留 DeepSeek，额外输入可选搜索 Key。
+因此不配置搜索时，模型看到5个本地工具；配置搜索后，看到6个工具。
+
+流量软件 V3.13.23+ 通过本机 HTTP（127.0.0.1:18765）提供内存快照。诊断数据按需发送给主模型；搜索只发送公开查询词。
 
 ## 测试
 
@@ -29,4 +36,4 @@ get_local_time、get_daily_traffic、get_live_traffic、get_top_processes、get_
 py -3.14 -m unittest -v
 ```
 
-模拟模型、搜索响应与本机 HTTP 服务，不需要真实 Key。真实服务与 Windows GUI 需实机验证。
+模拟模型、搜索响应与本机 HTTP 服务，不需要真实 Key。真实服务与 Windows GUI 需实机验证。模型需支持 Chat Completions 和 Function Calling；未实现 Responses / Claude Messages 协议。

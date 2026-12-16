@@ -11,9 +11,11 @@ class ConfigTests(unittest.TestCase):
     def test_tool_registration(self):
         names = lambda c: {t["function"]["name"] for t in schemas(c)}
         self.assertEqual(len(names(SearchConfig())), 5)
-        self.assertIn("web_search", names(SearchConfig(api_key="search-key")))
-        self.assertNotIn("web_search_answer", names(SearchConfig(api_key="search-key")))
-        self.assertEqual(len(names(SearchConfig(api_key="a", answer_key="b"))), 7)
+        configured = names(SearchConfig(api_key="search-key"))
+        self.assertEqual(len(configured), 6)
+        self.assertIn("web_search", configured)
+        self.assertNotIn("web_search_answer", configured)
+        self.assertNotIn("deepseek_web_search", configured)
 
     @patch("tools.build_opener")
     def test_tavily_separate_key(self, opener):

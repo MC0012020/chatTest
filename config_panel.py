@@ -21,9 +21,6 @@ class ConfigDialog(tk.Toplevel):
         self.search_protocol = tk.StringVar(self, value=search.protocol)
         self.search_url = tk.StringVar(self, value=search.endpoint)
         self.search_key = tk.StringVar(self, value=search.api_key)
-        self.answer_url = tk.StringVar(self, value=search.answer_endpoint)
-        self.answer_model = tk.StringVar(self, value=search.answer_model)
-        self.answer_key = tk.StringVar(self, value=search.answer_key)
         self.show_keys = tk.BooleanVar(self, value=False)
 
         body = ttk.Frame(self, padding=16)
@@ -44,17 +41,10 @@ class ConfigDialog(tk.Toplevel):
         self.field(search_box, 1, 0, "API 地址", self.search_url, span=3)
         ttk.Label(search_box, text="返回网页摘要和链接；Key 留空则关闭。").grid(row=2, column=0, columnspan=4, sticky="w", pady=(3, 0))
 
-        answer = self.section(body, 4, "03  服务端综合搜索（可选）")
-        ttk.Label(answer, text="DeepSeek 服务端搜索协议").grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 4))
-        self.field(answer, 1, 0, "模型", self.answer_model)
-        self.field(answer, 1, 2, "API Key", self.answer_key, secret=True)
-        self.field(answer, 2, 0, "API 地址", self.answer_url, span=3)
-        ttk.Label(answer, text="额外调用联网模型并返回综合回答；Key 留空则关闭。").grid(row=3, column=0, columnspan=4, sticky="w", pady=(3, 0))
-
         self.error = tk.StringVar(self)
-        ttk.Label(body, textvariable=self.error, foreground="#b42318", wraplength=560).grid(row=5, column=0, sticky="ew", pady=(4, 0))
+        ttk.Label(body, textvariable=self.error, foreground="#b42318", wraplength=560).grid(row=4, column=0, sticky="ew", pady=(4, 0))
         footer = ttk.Frame(body)
-        footer.grid(row=6, column=0, sticky="ew", pady=(10, 0))
+        footer.grid(row=5, column=0, sticky="ew", pady=(10, 0))
         ttk.Checkbutton(footer, text="显示 Key", variable=self.show_keys, command=self.toggle_keys).pack(side="left")
         ttk.Button(footer, text="确定", command=self.apply).pack(side="right", padx=(8, 0))
         ttk.Button(footer, text="取消", command=self.destroy).pack(side="right")
@@ -111,8 +101,7 @@ class ConfigDialog(tk.Toplevel):
     def apply(self):
         try:
             search = SearchConfig(self.search_protocol.get(), self.search_url.get().strip(),
-                                  self.search_key.get().strip(), self.answer_url.get().strip(),
-                                  self.answer_model.get().strip(), self.answer_key.get().strip())
+                                  self.search_key.get().strip())
             config = APIConfig(self.model_protocol.get(), self.model_url.get().strip(),
                                self.model_name.get().strip(), self.model_key.get().strip(), search).validate()
         except ValueError as exc:

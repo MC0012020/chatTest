@@ -1,7 +1,6 @@
 """Read-only local HTTP tools; the model selects names, Python executes."""
 import json
 from datetime import datetime
-from search_answer import web_search_answer
 from api_config import DEEPSEEK_SEARCH, SEARCH_PRESETS, SearchConfig, validate_url
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
@@ -172,10 +171,6 @@ def schema(name, description):
 
 
 REGISTRY = {
-    "web_search_answer": ({"type": "function", "function": {
-        "name": "web_search_answer", "description": "使用DeepSeek服务端联网搜索，返回综合回答和引用。适合直接查询天气、新闻及需要归纳公开资料的问题；搜索不单独计费但消耗模型Token。不要传私有电脑数据或密钥。",
-        "parameters": {"type": "object", "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 128}}, "required": ["query"], "additionalProperties": False},
-    }}, web_search_answer),
     "web_search": ({"type": "function", "function": {
         "name": "web_search", "description": "独立网页搜索API，返回原始搜索摘要及链接，适合需要原始资料、比较来源或进一步处理的任务；可能按次收费。不用于本地数据或简单常识，不传私有数据或密钥。",
         "parameters": {"type": "object", "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 128, "description": "具体搜索词，必要时包含城市和日期"}}, "required": ["query"], "additionalProperties": False},
@@ -202,7 +197,7 @@ def execute(name, arguments, *, api_key=None, search_config=None):
             return {"ok": False, "error": "参数必须为JSON对象"}
     except (ValueError, TypeError):
         return {"ok": False, "error": "参数不是有效JSON对象"}
-    if name in ("web_search", "web_search_answer"):
+    if name == "web_search":
         if set(args) != {"query"}:
             return {"ok": False, "error": "搜索工具仅接受query参数"}
         if search_config is None:
@@ -212,13 +207,10 @@ def execute(name, arguments, *, api_key=None, search_config=None):
             return {"ok": False, "error": "搜索工具未配置"}
         query = args["query"]
         if isinstance(query, str) and any(k and k in query for k in
-                (api_key, search_config.api_key, search_config.answer_key)):
+                (api_key, search_config.api_key)):
             return {"ok": False, "error": "搜索词不能包含密钥"}
-        if name == "web_search":
-            return web_search(query, api_key=search_config.api_key,
-                              endpoint=search_config.endpoint, protocol=search_config.protocol)
-        return web_search_answer(query, api_key=search_config.answer_key,
-                                 endpoint=search_config.answer_endpoint, model=search_config.answer_model)
+        return web_search(query, api_key=search_config.api_key,
+                          endpoint=search_config.endpoint, protocol=search_config.protocol)
     if args:
         return {"ok": False, "error": "该工具不接受参数"}
     return REGISTRY[name][1]()
