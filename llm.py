@@ -1,10 +1,12 @@
 """DeepSeek Chat Completions adapter, including SSE streaming."""
 import json
 import os
+import time
 from http.client import HTTPException
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from api_config import DEEPSEEK_CHAT, MODEL_PRESETS, validate_url
 from urllib.error import HTTPError, URLError
+from diagnostics import logger
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -21,7 +23,7 @@ def check_finish(reason):
         raise RuntimeError("模型输出未正常结束：" + str(reason))
 
 
-def read_stream(response, on_delta=None):
+def read_stream(response, on_delta=None, on_status=None):
     """Reassemble text and indexed tool-call fragments before returning."""
     content = []
     calls = {}
@@ -29,6 +31,7 @@ def read_stream(response, on_delta=None):
     annotations = None
     finish = None
     done = False
+    search_status_sent = False
     try:
         for line in response:
             line = line.decode("utf-8").strip()
@@ -48,6 +51,13 @@ def read_stream(response, on_delta=None):
             delta = choice["delta"]
             if "server_tool_calls" in delta:
                 server_tool_calls = delta["server_tool_calls"]
+                if on_status is not None and not search_status_sent:
+                    for step in server_tool_calls or []:
+                        if any(call.get("type") == "deepseek_web_search"
+                               for call in step.get("calls") or []):
+                            on_status("server_search")
+                            search_status_sent = True
+                            break
             if "annotations" in delta:
                 annotations = delta["annotations"]
             text = delta.get("content")
@@ -86,7 +96,8 @@ def read_stream(response, on_delta=None):
         if annotations is not None:
             message["annotations"] = annotations
         return message
-    except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
+        logger.warning("model stream parse failed error_type=%s", type(exc).__name__)
         raise RuntimeError("模型 API 流式响应格式不正确") from None
 
 
@@ -102,6 +113,7 @@ class LLM:
         self.model = model
         self.stream = False
         self.on_delta = None
+        self.on_status = None
 
     @classmethod
     def from_env(cls):
@@ -130,17 +142,35 @@ class LLM:
                      "Content-Type": "application/json"},
             method="POST",
         )
+        started = time.monotonic()
+        logger.info("model request started protocol=%s model=%s stream=%s",
+                    self.protocol, self.model, self.stream)
         try:
             with urlopen(request, timeout=60) as response:
                 if self.stream:
-                    return read_stream(response, self.on_delta)
-                body = json.loads(response.read())
-            choice = body["choices"][0]
-            check_finish(choice["finish_reason"])
-            return choice["message"]
+                    message = read_stream(response, self.on_delta, self.on_status)
+                else:
+                    body = json.loads(response.read())
+                    choice = body["choices"][0]
+                    check_finish(choice["finish_reason"])
+                    message = choice["message"]
+            logger.info("model request completed protocol=%s model=%s elapsed_ms=%d",
+                        self.protocol, self.model,
+                        int((time.monotonic() - started) * 1000))
+            return message
         except HTTPError as exc:
+            logger.warning("model request failed http_status=%d elapsed_ms=%d",
+                           exc.code, int((time.monotonic() - started) * 1000))
             raise RuntimeError(f"模型 API HTTP {exc.code}，检查密钥、余额或限流") from None
-        except (URLError, OSError, HTTPException):
+        except (URLError, OSError, HTTPException) as exc:
+            logger.warning("model request failed error_type=%s elapsed_ms=%d",
+                           type(exc).__name__, int((time.monotonic() - started) * 1000))
             raise RuntimeError("模型 API 连接失败或超时，请检查网络") from None
-        except (ValueError, KeyError, IndexError, TypeError):
+        except RuntimeError as exc:
+            logger.warning("model request failed error_type=%s elapsed_ms=%d",
+                           type(exc).__name__, int((time.monotonic() - started) * 1000))
+            raise
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            logger.warning("model request failed error_type=%s elapsed_ms=%d",
+                           type(exc).__name__, int((time.monotonic() - started) * 1000))
             raise RuntimeError("模型 API 响应格式不正确") from None
