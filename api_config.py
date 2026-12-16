@@ -1,4 +1,4 @@
-"""Runtime API settings. Credentials stay in memory only."""
+""""Runtime API settings. Credentials stay in memory only."""
 from dataclasses import dataclass, field, replace
 from urllib.parse import urlsplit
 
@@ -7,7 +7,7 @@ DEEPSEEK_SEARCH = "https://api.deepseek.com/v1/tools/search"
 TAVILY_SEARCH = "https://api.tavily.com/search"
 MODEL_PRESETS = {
     "DeepSeek": (DEEPSEEK_CHAT, "deepseek-flash"),
-    "GLM": ("https://api.z.ai/api/paas/v4/chat/completions", "glm-4.7-flash"),
+    "GLM": ("https://open.bigmodel.cn/api/paas/v4/chat/completions", "glm-4.7-flash"),
     "OpenAI compatible": ("https://openrouter.ai/api/v1/chat/completions", ""),
 }
 SEARCH_DEEPSEEK_API = "DeepSeek Search API（独立）"
