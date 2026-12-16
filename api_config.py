@@ -1,4 +1,4 @@
-""""Runtime API settings. Credentials stay in memory only."""
+"""Runtime API settings. Credentials stay in memory only."""
 from dataclasses import dataclass, field, replace
 from urllib.parse import urlsplit
 
