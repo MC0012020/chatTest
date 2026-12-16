@@ -31,7 +31,7 @@ class ConfigDialog(tk.Toplevel):
         body.pack(fill="both", expand=True)
         body.columnconfigure(0, weight=1)
         ttk.Label(body, text="API 服务配置", font=("Microsoft YaHei UI", 14, "bold")).grid(row=0, column=0, sticky="w")
-        ttk.Label(body, text="主模型负责对话；搜索服务三选一。配置仅保留在本次运行中。").grid(row=1, column=0, sticky="w", pady=(3, 10))
+        ttk.Label(body, text="主模型负责对话；搜索服务三选一。配置保存在本机，Windows 会加密保护 API Key。").grid(row=1, column=0, sticky="w", pady=(3, 10))
 
         main = self.section(body, 2, "01  主模型（必需）")
         self.combo(main, 0, 0, "协议", self.model_protocol, MODEL_PRESETS, self.model_changed)
