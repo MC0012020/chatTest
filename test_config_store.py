@@ -33,6 +33,11 @@ class ConfigStoreTests(unittest.TestCase):
                     "model": "custom-model",
                     "api_key": "openai-profile-secret",
                 },
+                "GLM": {
+                    "endpoint": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+                    "model": "glm-4.7-flash",
+                    "api_key": "model-secret",
+                },
             },
             search_profiles={
                 "DeepSeek Search API（独立）": {
