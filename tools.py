@@ -2,7 +2,7 @@
 import json
 from datetime import datetime
 from api_config import (DEEPSEEK_SEARCH, SEARCH_PRESETS, SearchConfig, validate_url,
-                        SEARCH_DEEPSEEK_NATIVE, SEARCH_TAVILY)
+                        SEARCH_DEEPSEEK_NATIVE, SEARCH_DEEPSEEK_API, SEARCH_TAVILY)
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 
@@ -113,7 +113,7 @@ def get_local_time():
     return {"ok": True, "local_time": datetime.now().astimezone().isoformat()}
 
 
-def web_search(query, *, api_key=None, endpoint=SEARCH_URL, protocol="DeepSeek Search"):
+def web_search(query, *, api_key=None, endpoint=SEARCH_URL, protocol=SEARCH_DEEPSEEK_API):
     """Search public webpages using the independently configured credential."""
     if not isinstance(query, str) or not 1 <= len(query.strip()) <= 128:
         return {"ok": False, "error": "搜索词必须为1至128个字符"}
@@ -127,6 +127,8 @@ def web_search(query, *, api_key=None, endpoint=SEARCH_URL, protocol="DeepSeek S
             raise ValueError("不支持的搜索协议")
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
+    if protocol == SEARCH_DEEPSEEK_NATIVE:
+        return {"ok": False, "error": "内置搜索由 DeepSeek 模型 API 直接执行"}
     if protocol == SEARCH_TAVILY:
         payload = {"query": query.strip(), "max_results": 5, "search_depth": "basic",
                    "include_answer": False, "include_raw_content": False}
@@ -152,7 +154,7 @@ def web_search(query, *, api_key=None, endpoint=SEARCH_URL, protocol="DeepSeek S
             if not row["url"].startswith(("https://", "http://")):
                 continue
             item = {k: row[k][:limit] for k, limit in (("title", 300), ("url", 2048), ("summary", 1200), ("snippet", 400), ("date", 64)) if isinstance(row.get(k), str)}
-            if protocol == "Tavily Search" and isinstance(row.get("content"), str):
+            if protocol == SEARCH_TAVILY and isinstance(row.get("content"), str):
                 item["summary"] = row["content"][:1200]
             results.append(item)
         return {"ok": True, "query": query.strip(), "results": results}
