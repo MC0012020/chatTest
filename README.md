@@ -15,7 +15,8 @@ py -3.14 .\gui.py
 
 - 主模型：DeepSeek / GLM / OpenAI compatible（Chat Completions），配置协议、模型、完整 API URL 和 Key。
 - 搜索服务：三选一，配置后只有所选后端生效。
-- GUI 点击“确定”后自动保存全部配置到项目目录的 `config.local.json`，下次启动自动恢复；API Key 在 Windows 上使用当前用户 DPAPI 加密。该文件已加入 `.gitignore`，不会随 Git 提交。
+- 每个主模型协议和每个搜索服务分别保留自己的地址、模型及 Key。切换下拉选项不会清空已填写内容；点击一次“确定”会把所有服务配置一起保存，下次打开仍可切回查看。
+- GUI 点击“确定”后自动保存全部配置到项目目录的 `config.local.json`，下次启动自动恢复；API Key 在 Windows 上使用当前用户 DPAPI 加密。旧版配置会自动迁移，原有当前服务配置不会丢失。该文件已加入 `.gitignore`，不会随 Git 提交。
 
 搜索服务选项：
 
