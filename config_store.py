@@ -85,8 +85,13 @@ def _protect_secret(value):
 def _unprotect_secret(value):
     if not value:
         return ""
-    encrypted = base64.b64decode(value, validate=True)
-    return _dpapi(encrypted, protect=False).decode("utf-8")
+    if not isinstance(value, str):
+        raise ValueError("本地 API Key 配置格式无效")
+    try:
+        encrypted = base64.b64decode(value, validate=True)
+        return _dpapi(encrypted, protect=False).decode("utf-8")
+    except (ValueError, TypeError, UnicodeError) as exc:
+        raise ValueError("本地 API Key 无法解密，请检查配置文件") from exc
 
 
 def _model_profile_payload(profile):
@@ -226,6 +231,8 @@ def load_config(path=CONFIG_PATH):
 
     model = payload.get("model") or {}
     search = payload.get("search") or {}
+    if not isinstance(model, dict) or not isinstance(search, dict):
+        raise ValueError("本地 API 配置文件格式无效")
     active_model = {
         "protocol": model.get("protocol", APIConfig().protocol),
         "endpoint": model.get("endpoint", APIConfig().endpoint),
@@ -237,6 +244,10 @@ def load_config(path=CONFIG_PATH):
         "endpoint": search.get("endpoint", SearchConfig().endpoint),
         "api_key": _unprotect_secret(search.get("api_key_dpapi", "")),
     }
+    if not all(isinstance(value, str) for value in active_model.values()):
+        raise ValueError("本地主模型配置字段无效")
+    if not all(isinstance(value, str) for value in active_search.values()):
+        raise ValueError("本地搜索配置字段无效")
     model_profiles, search_profiles = _load_profiles(
         payload, active_model, active_search
     )
