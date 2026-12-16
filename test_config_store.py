@@ -22,6 +22,33 @@ class ConfigStoreTests(unittest.TestCase):
                 endpoint=TAVILY_SEARCH,
                 api_key="search-secret",
             ),
+            model_profiles={
+                "DeepSeek": {
+                    "endpoint": "https://api.deepseek.com/chat/completions",
+                    "model": "deepseek-flash",
+                    "api_key": "deepseek-profile-secret",
+                },
+                "OpenAI compatible": {
+                    "endpoint": "https://openrouter.ai/api/v1/chat/completions",
+                    "model": "custom-model",
+                    "api_key": "openai-profile-secret",
+                },
+                "GLM": {
+                    "endpoint": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+                    "model": "glm-4.7-flash",
+                    "api_key": "model-secret",
+                },
+            },
+            search_profiles={
+                "DeepSeek Search API（独立）": {
+                    "endpoint": "https://api.deepseek.com/v1/tools/search",
+                    "api_key": "deepseek-search-secret",
+                },
+                "Tavily": {
+                    "endpoint": TAVILY_SEARCH,
+                    "api_key": "search-secret",
+                },
+            },
         )
 
         protect = lambda value: base64.b64encode(value.encode("utf-8")).decode("ascii")
@@ -34,10 +61,41 @@ class ConfigStoreTests(unittest.TestCase):
                 save_config(config, path)
                 saved_text = path.read_text(encoding="utf-8")
                 self.assertNotIn("model-secret", saved_text)
-                self.assertNotIn("search-secret", saved_text)
+                for secret in (
+                    "search-secret", "deepseek-profile-secret",
+                    "openai-profile-secret", "deepseek-search-secret",
+                ):
+                    self.assertNotIn(secret, saved_text)
                 restored = load_config(path)
 
         self.assertEqual(restored, config)
+
+    def test_schema_v1_migrates_active_values_to_profiles(self):
+        payload = {
+            "version": 1,
+            "model": {
+                "protocol": "DeepSeek",
+                "endpoint": "https://api.deepseek.com/chat/completions",
+                "model": "deepseek-flash",
+                "api_key_dpapi": "bW9kZWwta2V5",
+            },
+            "search": {
+                "protocol": SEARCH_TAVILY,
+                "endpoint": TAVILY_SEARCH,
+                "api_key_dpapi": "c2VhcmNoLWtleQ==",
+            },
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.local.json"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            with patch("config_store._unprotect_secret", side_effect=lambda value:
+                       base64.b64decode(value).decode("utf-8") if value else ""):
+                restored = load_config(path)
+
+        self.assertEqual(restored.api_key, "model-key")
+        self.assertEqual(restored.search.api_key, "search-key")
+        self.assertEqual(restored.model_profiles["DeepSeek"]["api_key"], "model-key")
+        self.assertEqual(restored.search_profiles[SEARCH_TAVILY]["api_key"], "search-key")
 
     def test_missing_file_returns_default_config(self):
         with tempfile.TemporaryDirectory() as directory:
