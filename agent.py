@@ -93,9 +93,13 @@ class Agent:
                     result = execute(name, function.get("arguments"),
                                       api_key=getattr(self.llm, "api_key", None),
                                       search_config=self.search_config)
-                    logger.info("tool completed name=%s ok=%s elapsed_ms=%d",
-                                name, result.get("ok"),
-                                int((time.monotonic() - tool_started) * 1000))
+                    if result.get("ok"):
+                        logger.info("tool completed name=%s ok=true elapsed_ms=%d",
+                                    name, int((time.monotonic() - tool_started) * 1000))
+                    else:
+                        logger.warning("tool failed name=%s reason=%s elapsed_ms=%d",
+                                       name, str(result.get("error", "unknown"))[:120],
+                                       int((time.monotonic() - tool_started) * 1000))
                     self.trace(name, result)
                     messages.append({
                         "role": "tool",
