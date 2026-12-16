@@ -73,7 +73,7 @@ class ConfigDialog(tk.Toplevel):
         ttk.Button(footer, text="取消", command=self.destroy).pack(side="right")
         self.protocol("WM_DELETE_WINDOW", self.destroy)
         self.bind("<Escape>", lambda event: self.destroy())
-        self.search_changed(clear=False)
+        self.search_changed()
         self.update_idletasks()
         width, height = max(650, self.winfo_reqwidth()), self.winfo_reqheight()
         x = max(0, parent.winfo_rootx() + (parent.winfo_width() - width) // 2)
