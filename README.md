@@ -1,39 +1,44 @@
-# chatTest v0.8
+# chatTest v0.9
 
 Python 3.10+，标准库实现的 PC 网络诊断 Agent。
 
 ## 运行
 
-```powershell
+\`\`\`powershell
 git pull
 py -3.14 .\gui.py
-```
+\`\`\`
 
-点击顶部「配置」打开弹窗，只配置两组服务：
+## API 配置
 
-- 主模型（必需）：DeepSeek / GLM / OpenAI compatible（Chat Completions），设置完整 API URL、模型名和 Key。
-- 独立网页搜索（可选）：DeepSeek Search 或 Tavily Search，设置搜索 API URL 和独立 Key。对应唯一搜索工具为 `web_search`，返回网页摘要和链接；由主模型决定何时调用。
-- 搜索 Key 留空时，`web_search` 不会提供给模型。不会自动借用主模型 Key。
-- 不再调用第二个大模型，不再提供 DeepSeek 服务端综合搜索；`deepseek_web_search` 是 DeepSeek API 的内置搜索工具类型，不是本项目的本地工具，本版本不使用。
-- 确定后应用，取消不修改；Key 只保存在本次运行内存，不写文件。
+配置弹窗只有两组：
 
-## 工具列表
+- 主模型：DeepSeek / GLM / OpenAI compatible（Chat Completions），配置协议、模型、完整 API URL 和 Key。
+- 搜索服务：三选一，配置后只有所选后端生效。
 
-1. `get_local_time`：读取本机时间。
-2. `get_daily_traffic`：读取今日累计流量。
-3. `get_live_traffic`：读取当前上下行速率。
-4. `get_top_processes`：读取当前进程流量排名。
-5. `get_monitor_status`：读取采集及代理状态。
-6. `web_search`：调用配置的独立搜索服务（Tavily 或 DeepSeek Search），返回网页资料。只有配置搜索 Key 时才注册。
+搜索服务选项：
 
-因此不配置搜索时，模型看到5个本地工具；配置搜索后，看到6个工具。
+1. DeepSeek Search API（独立）：Python 调用 POST /v1/tools/search，返回网页资料。主模型为官方 DeepSeek 时，搜索 Key 可留空复用主模型 Key；其他主模型需单独填写 DeepSeek Key。
+2. DeepSeek 内置搜索：请求中声明 deepseek_web_search，由 DeepSeek 模型自行决定是否联网并返回引用。复用主模型 Key；仅支持官方 DeepSeek API 的 deepseek-flash。
+3. Tavily：Python 调用 Tavily Search API，必须填写独立 Tavily Key。
+
+外部搜索通过本地函数 web_search 执行；内置搜索是 DeepSeek API 服务端工具，不由 Python 执行。每次只能选择一个搜索后端。内置搜索与本地五个 Function Calling 工具一起声明；Chat Completions 响应中的 server_tool_calls 和 annotations 会保留到上下文，并显示来源链接。
+
+## 工具
+
+1. get_local_time：本机时间。
+2. get_daily_traffic：今日累计流量。
+3. get_live_traffic：实时上下行速率。
+4. get_top_processes：进程流量排名。
+5. get_monitor_status：采集及代理状态。
+6. web_search：仅在选中并配置外部搜索服务时注册。DeepSeek 内置搜索不是本地 Python 函数。
 
 流量软件 V3.13.23+ 通过本机 HTTP（127.0.0.1:18765）提供内存快照。诊断数据按需发送给主模型；搜索只发送公开查询词。
 
 ## 测试
 
-```powershell
+\`\`\`powershell
 py -3.14 -m unittest -v
-```
+\`\`\`
 
-模拟模型、搜索响应与本机 HTTP 服务，不需要真实 Key。真实服务与 Windows GUI 需实机验证。模型需支持 Chat Completions 和 Function Calling；未实现 Responses / Claude Messages 协议。
+测试使用模拟模型、搜索响应和本机 HTTP 服务，不需要真实 Key。真实 DeepSeek 内置搜索、第三方搜索服务及 Windows GUI 仍需实机验证。模型需支持 Chat Completions 和 Function Calling；未实现 Responses / Claude Messages 协议。

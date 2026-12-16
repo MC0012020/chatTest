@@ -38,6 +38,23 @@ class Tests(unittest.TestCase):
         agent.reset()
         self.assertEqual(len(agent.messages), 1)
 
+    def test_native_search_metadata_is_kept_in_history(self):
+        server_calls = [{"index": 0, "calls": [{"type": "deepseek_web_search",
+                         "kind": "search", "status": "completed"}]}]
+        annotations = [{"type": "url_citation", "url_citation": {
+            "url": "https://example.com", "title": "Example"}}]
+        llm = FakeLLM([{"content": "天气晴。", "server_tool_calls": server_calls,
+                        "annotations": annotations}, {"content": "继续"}])
+        traced = []
+        agent = Agent(llm, trace=lambda name, result: traced.append((name, result)))
+        answer = agent.ask("枣庄天气")
+        self.assertIn("https://example.com", answer)
+        self.assertEqual(agent.messages[-1]["server_tool_calls"], server_calls)
+        self.assertEqual(agent.messages[-1]["annotations"], annotations)
+        self.assertEqual(traced[0][0], "deepseek_web_search")
+        self.assertEqual(agent.ask("继续"), "继续")
+        self.assertEqual(llm.requests[1][0][-2]["server_tool_calls"], server_calls)
+
     def test_whitelist_and_args(self):
         self.assertFalse(execute("shell", "{}")["ok"])
         self.assertFalse(execute("get_local_time", '{"x":1}')["ok"])

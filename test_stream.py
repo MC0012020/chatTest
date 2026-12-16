@@ -11,8 +11,10 @@ def sse(*choices, done=True):
     return io.BytesIO(("".join(chunks) + ("data: [DONE]\n\n" if done else "")).encode())
 
 
-def delta(content=None, tool_calls=None, finish=None):
-    return {"delta": {"content": content, "tool_calls": tool_calls}, "finish_reason": finish}
+def delta(content=None, tool_calls=None, finish=None, **extra):
+    value = {"content": content, "tool_calls": tool_calls}
+    value.update(extra)
+    return {"delta": value, "finish_reason": finish}
 
 
 class StreamTests(unittest.TestCase):
@@ -46,6 +48,14 @@ class StreamTests(unittest.TestCase):
         model = LLM("test-key")
         self.assertEqual(model.chat([], [])["content"], "ok")
         self.assertFalse(json.loads(http.call_args.args[0].data)["stream"])
+
+    def test_native_search_stream_metadata(self):
+        calls = [{"index": 0, "calls": [{"type": "deepseek_web_search", "kind": "search", "status": "completed"}]}]
+        citations = [{"type": "url_citation", "url_citation": {"url": "https://example.com", "title": "Example"}}]
+        result = read_stream(sse(delta("天气晴。"), delta(finish="stop",
+                             server_tool_calls=calls, annotations=citations)))
+        self.assertEqual(result["server_tool_calls"], calls)
+        self.assertEqual(result["annotations"], citations)
 
     def test_interruption(self):
         for response in (sse(delta("partial"), done=False), sse(delta(finish="length")),

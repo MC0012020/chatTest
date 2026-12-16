@@ -25,6 +25,8 @@ def read_stream(response, on_delta=None):
     """Reassemble text and indexed tool-call fragments before returning."""
     content = []
     calls = {}
+    server_tool_calls = None
+    annotations = None
     finish = None
     done = False
     try:
@@ -44,6 +46,10 @@ def read_stream(response, on_delta=None):
                 continue
             choice = choices[0]
             delta = choice["delta"]
+            if "server_tool_calls" in delta:
+                server_tool_calls = delta["server_tool_calls"]
+            if "annotations" in delta:
+                annotations = delta["annotations"]
             text = delta.get("content")
             if text:
                 if not isinstance(text, str):
@@ -75,6 +81,10 @@ def read_stream(response, on_delta=None):
         message = {"role": "assistant", "content": "".join(content) or None}
         if calls:
             message["tool_calls"] = [calls[i] for i in sorted(calls)]
+        if server_tool_calls is not None:
+            message["server_tool_calls"] = server_tool_calls
+        if annotations is not None:
+            message["annotations"] = annotations
         return message
     except (ValueError, KeyError, TypeError, AttributeError, IndexError):
         raise RuntimeError("模型 API 流式响应格式不正确") from None
@@ -99,6 +109,10 @@ class LLM:
                    os.environ.get("DEEPSEEK_MODEL", "deepseek-flash"))
 
     def chat(self, messages, tools):
+        if any(tool.get("type") == "deepseek_web_search" for tool in tools):
+            if (self.protocol != "DeepSeek" or self.model != "deepseek-flash"
+                    or self.endpoint != DEEPSEEK_CHAT):
+                raise ValueError("DeepSeek 内置搜索仅支持官方 DeepSeek API 的 deepseek-flash")
         payload = {
             "model": self.model,
             "messages": messages,

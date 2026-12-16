@@ -1,7 +1,8 @@
 """Read-only local HTTP tools; the model selects names, Python executes."""
 import json
 from datetime import datetime
-from api_config import DEEPSEEK_SEARCH, SEARCH_PRESETS, SearchConfig, validate_url
+from api_config import (DEEPSEEK_SEARCH, SEARCH_PRESETS, SearchConfig, validate_url,
+                        SEARCH_DEEPSEEK_NATIVE, SEARCH_TAVILY)
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 
@@ -126,7 +127,7 @@ def web_search(query, *, api_key=None, endpoint=SEARCH_URL, protocol="DeepSeek S
             raise ValueError("不支持的搜索协议")
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
-    if protocol == "Tavily Search":
+    if protocol == SEARCH_TAVILY:
         payload = {"query": query.strip(), "max_results": 5, "search_depth": "basic",
                    "include_answer": False, "include_raw_content": False}
     else:
@@ -172,7 +173,7 @@ def schema(name, description):
 
 REGISTRY = {
     "web_search": ({"type": "function", "function": {
-        "name": "web_search", "description": "独立网页搜索API，返回原始搜索摘要及链接，适合需要原始资料、比较来源或进一步处理的任务；可能按次收费。不用于本地数据或简单常识，不传私有数据或密钥。",
+        "name": "web_search", "description": "调用配置中选定的外部网页搜索服务，返回搜索摘要及链接。适合查询实时公开信息；不用于本地数据或简单常识，不传私有数据或密钥。",
         "parameters": {"type": "object", "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 128, "description": "具体搜索词，必要时包含城市和日期"}}, "required": ["query"], "additionalProperties": False},
     }}, web_search),
     "get_daily_traffic": (schema("get_daily_traffic", "查询今日累计代理、直连、未归类上传下载字节数，不用于查询实时网速"), get_daily_traffic),
@@ -185,7 +186,10 @@ REGISTRY = {
 
 def schemas(search_config=None):
     config = search_config or SearchConfig()
-    return [entry[0] for name, entry in REGISTRY.items() if config.enabled(name)]
+    result = [entry[0] for name, entry in REGISTRY.items() if config.enabled(name)]
+    if config.protocol == SEARCH_DEEPSEEK_NATIVE:
+        result.append({"type": "deepseek_web_search"})
+    return result
 
 
 def execute(name, arguments, *, api_key=None, search_config=None):
