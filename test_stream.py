@@ -52,8 +52,11 @@ class StreamTests(unittest.TestCase):
     def test_native_search_stream_metadata(self):
         calls = [{"index": 0, "calls": [{"type": "deepseek_web_search", "kind": "search", "status": "completed"}]}]
         citations = [{"type": "url_citation", "url_citation": {"url": "https://example.com", "title": "Example"}}]
+        statuses = []
         result = read_stream(sse(delta("天气晴。"), delta(finish="stop",
-                             server_tool_calls=calls, annotations=citations)))
+                             server_tool_calls=calls, annotations=citations)),
+                             on_status=statuses.append)
+        self.assertEqual(statuses, ["server_search"])
         self.assertEqual(result["server_tool_calls"], calls)
         self.assertEqual(result["annotations"], citations)
 
