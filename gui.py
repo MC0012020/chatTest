@@ -1,6 +1,8 @@
 """Desktop chat window; run python gui.py. Standard library only."""
 import queue
 import threading
+import time
+import traceback
 import tkinter as tk
 from tkinter import ttk
 
@@ -9,6 +11,7 @@ from llm import LLM
 from api_config import APIConfig
 from config_panel import ConfigDialog
 from config_store import load_config, save_config
+from diagnostics import logger
 
 BG = '#eef2f7'
 WHITE = '#ffffff'
@@ -30,6 +33,8 @@ class ChatWindow:
         except (OSError, ValueError, RuntimeError) as exc:
             self.api_config = APIConfig()
             self.config_load_error = str(exc)
+            logger.warning("configuration load failed error_type=%s", type(exc).__name__)
+        logger.info("GUI started config_restored=%s", bool(self.api_config.api_key))
         self.events = queue.Queue()
         self.busy = False
         self.bubbles = []
@@ -136,6 +141,7 @@ class ChatWindow:
             save_config(config)
             save_status = '配置已保存'
         except (OSError, ValueError, RuntimeError) as exc:
+            logger.warning("configuration save failed error_type=%s", type(exc).__name__)
             save_status = f'配置已应用，但保存失败：{exc}'
         self.config_status.set(self.config_summary(config))
         self.status.set(save_status if config.api_key else f'{save_status} · 请配置主模型 Key')
@@ -250,6 +256,7 @@ class ChatWindow:
             return 'break'
         self.agent.llm.stream = self.stream_var.get()
         self.agent.llm.on_delta = self.stream_delta
+        self.agent.llm.on_status = self.stream_status
         self.stream_label = None
         self.entry.delete('1.0', 'end')
         self.append('user', question)
@@ -260,16 +267,47 @@ class ChatWindow:
     def stream_delta(self, text):
         self.events.put(('delta', text))
 
+    def stream_status(self, event):
+        if event == "server_search":
+            self.events.put(("status", "DeepSeek 正在联网搜索…"))
+
     def trace(self, name, result):
+        if name == "web_search":
+            if result.get("state") == "started":
+                backend = self.api_config.effective_search.protocol
+                self.events.put(("status", f"正在联网搜索（{backend}）…"))
+            elif result.get("ok"):
+                count = len(result.get("results") or [])
+                self.events.put(("status", f"搜索完成（{count}条结果），正在整理…"))
+                self.events.put(("tool", f"联网搜索完成 · {count}条结果"))
+            else:
+                self.events.put(("status", "搜索失败，正在整理可用信息…"))
+                self.events.put(("tool", "联网搜索失败"))
+            return
+        if name == "deepseek_web_search":
+            if result.get("ok"):
+                self.events.put(("status", "DeepSeek 搜索完成，正在整理…"))
+                self.events.put(("tool", "DeepSeek 内置搜索完成"))
+            else:
+                self.events.put(("tool", "DeepSeek 内置搜索状态异常"))
+            return
         self.events.put(('tool', f"{name} · {'成功' if result.get('ok') else '失败'}"))
 
     def ask(self, question):
         # Worker thread: never access Tk widgets here.
+        started = time.monotonic()
         try:
-            self.events.put(('assistant', self.agent.ask(question)))
+            answer = self.agent.ask(question)
+            logger.info("chat completed elapsed_ms=%d",
+                        int((time.monotonic() - started) * 1000))
+            self.events.put(('assistant', answer))
         except (RuntimeError, ValueError) as exc:
+            logger.warning("chat failed error_type=%s elapsed_ms=%d",
+                           type(exc).__name__, int((time.monotonic() - started) * 1000))
             self.events.put(('error', str(exc)))
-        except Exception:
+        except Exception as exc:
+            stack = "".join(traceback.format_tb(exc.__traceback__))
+            logger.error("chat worker failed error_type=%s\n%s", type(exc).__name__, stack)
             self.events.put(('error', '发生未知异常'))
 
     def append_delta(self, text):
@@ -293,6 +331,9 @@ class ChatWindow:
             if pending:
                 self.append_delta(''.join(pending))
                 pending.clear()
+            if role == 'status':
+                self.status.set(text)
+                continue
             if role == 'assistant' and self.stream_label is not None:
                 self.stream_label.configure(text=text)
             else:
