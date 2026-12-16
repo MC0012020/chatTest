@@ -4,13 +4,16 @@ import unittest
 from unittest.mock import patch
 from api_config import (
     APIConfig, SearchConfig, validate_url, SEARCH_DEEPSEEK_API,
-    SEARCH_DEEPSEEK_NATIVE, SEARCH_TAVILY, DEEPSEEK_CHAT,
+    SEARCH_DEEPSEEK_NATIVE, SEARCH_TAVILY, DEEPSEEK_CHAT, MODEL_PRESETS,
 )
 from llm import LLM
 from tools import execute, schemas
 
 
 class ConfigTests(unittest.TestCase):
+    def test_glm_uses_domestic_bigmodel_endpoint(self):
+        self.assertEqual(MODEL_PRESETS["GLM"][0], "https://open.bigmodel.cn/api/paas/v4/chat/completions")
+
     def test_selected_search_provider_only(self):
         names = lambda c: {t.get("function", {}).get("name", t.get("type")) for t in schemas(c)}
         self.assertEqual(len(names(SearchConfig())), 5)
@@ -31,7 +34,7 @@ class ConfigTests(unittest.TestCase):
                            search=SearchConfig(protocol=SEARCH_DEEPSEEK_NATIVE))
         self.assertIs(config.validate(), config)
         with self.assertRaises(ValueError):
-            APIConfig(protocol="GLM", endpoint="https://api.z.ai/api/paas/v4/chat/completions",
+            APIConfig(protocol="GLM", endpoint="https://open.bigmodel.cn/api/paas/v4/chat/completions",
                       model="glm-4.7-flash",
                       search=SearchConfig(protocol=SEARCH_DEEPSEEK_NATIVE)).validate()
         with self.assertRaises(ValueError):
