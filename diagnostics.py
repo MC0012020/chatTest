@@ -5,7 +5,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 
-def _log_path():
+def _create_handler():
     local_app_data = os.environ.get("LOCALAPPDATA")
     if local_app_data:
         primary = Path(local_app_data) / "chatTest" / "logs"
@@ -15,28 +15,23 @@ def _log_path():
     for directory in (primary, Path(__file__).resolve().parent / "logs"):
         try:
             directory.mkdir(parents=True, exist_ok=True)
-            return directory / "chatTest.log"
+            path = directory / "chatTest.log"
+            handler = RotatingFileHandler(
+                path, maxBytes=1_000_000, backupCount=3, encoding="utf-8"
+            )
+            handler.setFormatter(logging.Formatter(
+                "%(asctime)s %(levelname)s %(name)s %(message)s"
+            ))
+            return path, handler
         except OSError:
             continue
-    return None
+    return None, logging.NullHandler()
 
 
-LOG_PATH = _log_path()
+LOG_PATH, _handler = _create_handler()
 logger = logging.getLogger("chatTest")
 logger.setLevel(logging.INFO)
 logger.propagate = False
 
 if not logger.handlers:
-    if LOG_PATH is not None:
-        try:
-            handler = RotatingFileHandler(
-                LOG_PATH, maxBytes=1_000_000, backupCount=3, encoding="utf-8"
-            )
-            handler.setFormatter(logging.Formatter(
-                "%(asctime)s %(levelname)s %(name)s %(message)s"
-            ))
-            logger.addHandler(handler)
-        except OSError:
-            logger.addHandler(logging.NullHandler())
-    else:
-        logger.addHandler(logging.NullHandler())
+    logger.addHandler(_handler)
