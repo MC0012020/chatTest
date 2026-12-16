@@ -19,6 +19,8 @@ class NoRedirect(HTTPRedirectHandler):
 
 def monitor_get(path):
     request = Request(BASE_URL + path, headers={"X-PcTrafficMonitor-Client": "local"})
+    started = time.monotonic()
+    logger.info("monitor request started path=%s", path)
     try:
         # Loopback requests must never go through a system proxy or redirect.
         with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=3) as response:
@@ -31,6 +33,8 @@ def monitor_get(path):
         stamp = datetime.fromisoformat(data["sampled_at"])
         age = (datetime.now().astimezone() - stamp).total_seconds()
         if not -2 <= age <= 5:
+            logger.warning("monitor request failed path=%s reason=stale_snapshot elapsed_ms=%d",
+                           path, int((time.monotonic() - started) * 1000))
             return {"ok": False, "error": "流量快照已过期或时间异常"}
         status = data["status"]
         keys = ("local_ready", "proxy_connected", "proxy_running", "overflow")
@@ -60,14 +64,22 @@ def monitor_get(path):
                     raise ValueError("invalid name")
                 name = name.replace("\\", "/").rsplit("/", 1)[-1]
                 result["processes"].append({"name": name, **validate_rate(row)})
+        logger.info("monitor request completed path=%s elapsed_ms=%d",
+                    path, int((time.monotonic() - started) * 1000))
         return result
     except HTTPError as exc:
+        logger.warning("monitor request failed path=%s http_status=%d elapsed_ms=%d",
+                       path, exc.code, int((time.monotonic() - started) * 1000))
         if exc.code == 503:
             return {"ok": False, "error": "流量软件尚未采集或快照已过期"}
         return {"ok": False, "error": f"流量接口 HTTP {exc.code}"}
-    except (URLError, OSError, TimeoutError):
+    except (URLError, OSError, TimeoutError) as exc:
+        logger.warning("monitor request failed path=%s error_type=%s elapsed_ms=%d",
+                       path, type(exc).__name__, int((time.monotonic() - started) * 1000))
         return {"ok": False, "error": "无法连接流量软件，请运行 V3.13.23 或更新版本"}
-    except (ValueError, KeyError, TypeError, OverflowError):
+    except (ValueError, KeyError, TypeError, OverflowError) as exc:
+        logger.warning("monitor request failed path=%s error_type=%s elapsed_ms=%d",
+                       path, type(exc).__name__, int((time.monotonic() - started) * 1000))
         return {"ok": False, "error": "流量接口数据格式异常"}
 
 
