@@ -8,6 +8,7 @@ from agent import Agent
 from llm import LLM
 from api_config import APIConfig
 from config_panel import ConfigDialog
+from config_store import load_config, save_config
 
 BG = '#eef2f7'
 WHITE = '#ffffff'
@@ -23,7 +24,12 @@ class ChatWindow:
         self.llm_factory = llm_factory
         self.agent = None
         self.model_identity = None
-        self.api_config = APIConfig()
+        self.config_load_error = ""
+        try:
+            self.api_config = load_config()
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.api_config = APIConfig()
+            self.config_load_error = str(exc)
         self.events = queue.Queue()
         self.busy = False
         self.bubbles = []
@@ -46,7 +52,7 @@ class ChatWindow:
         settings = tk.Frame(root, bg=WHITE, padx=18, pady=9)
         settings.grid(row=1, column=0, sticky='ew', padx=12, pady=(12, 0))
         settings.columnconfigure(0, weight=1)
-        self.config_status = tk.StringVar(value='API 未配置')
+        self.config_status = tk.StringVar(value=self.config_summary(self.api_config))
         tk.Label(settings, textvariable=self.config_status, bg=WHITE, fg=MUTED,
                  font=(FONT, 10), anchor='w').grid(row=0, column=0, sticky='ew')
         self.stream_var = tk.BooleanVar(value=True)
@@ -88,7 +94,11 @@ class ChatWindow:
                                      activeforeground=WHITE, disabledforeground='#c6d7f8',
                                      relief='flat', padx=20, pady=12, font=(FONT, 11, 'bold'))
         self.send_button.grid(row=0, column=1, sticky='s')
-        self.status = tk.StringVar(value='就绪 · 请在配置中填写主模型 Key')
+        initial_status = (
+            '上次配置读取失败，请重新配置' if self.config_load_error else
+            ('已恢复上次配置' if self.api_config.api_key else '就绪 · 请在配置中填写主模型 Key')
+        )
+        self.status = tk.StringVar(value=initial_status)
         tk.Label(composer, textvariable=self.status, bg=WHITE, fg=MUTED,
                  font=(FONT, 9)).grid(row=1, column=0, sticky='w', pady=(6, 0))
         tk.Label(composer, text='Enter 发送 / Shift+Enter 换行', bg=WHITE, fg=MUTED,
@@ -96,6 +106,13 @@ class ChatWindow:
         self.append('assistant', '你好！我是 PC 网络诊断助手。\n可查询本地时间、流量和采集状态；配置搜索服务后可联网查询。')
         self.entry.focus_set()
         root.after(50, self.poll)
+
+    def config_summary(self, config):
+        if not config.api_key:
+            return 'API 未配置'
+        if config.search_enabled:
+            return f'主模型已配置 · 搜索：{config.search.protocol}'
+        return '主模型已配置 · 搜索未启用'
 
     def open_config(self):
         if self.busy:
@@ -115,8 +132,13 @@ class ChatWindow:
             self.stream_label = None
             self.append('assistant', '主模型配置已变化，已开启新会话。')
         self.api_config = config
-        self.config_status.set((f'主模型已配置 · 搜索：{config.search.protocol}' if config.search_enabled else '主模型已配置 · 搜索未启用') if config.api_key else 'API 未配置')
-        self.status.set('就绪' if config.api_key else '请配置主模型 Key')
+        try:
+            save_config(config)
+            save_status = '配置已保存'
+        except (OSError, ValueError, RuntimeError) as exc:
+            save_status = f'配置已应用，但保存失败：{exc}'
+        self.config_status.set(self.config_summary(config))
+        self.status.set(save_status if config.api_key else f'{save_status} · 请配置主模型 Key')
         self.entry.focus_set()
 
     def newline(self, event):
