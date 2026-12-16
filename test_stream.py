@@ -2,8 +2,9 @@ import io
 import json
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 from agent import Agent
-from llm import LLM, read_stream
+from llm import LLM, read_stream, _provider_error_details
 
 
 def sse(*choices, done=True):
@@ -59,6 +60,36 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(statuses, ["server_search"])
         self.assertEqual(result["server_tool_calls"], calls)
         self.assertEqual(result["annotations"], citations)
+
+    @patch("llm.urlopen")
+    def test_http_error_shows_provider_business_code(self, http):
+        body = json.dumps({
+            "error": {"code": "1113", "message": "您的账户已欠费，请充值后重试"}
+        }).encode("utf-8")
+        http.side_effect = HTTPError(
+            "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+            429, "Too Many Requests", {}, io.BytesIO(body)
+        )
+        model = LLM(
+            "test-secret", "glm-4.7-flash",
+            endpoint="https://open.bigmodel.cn/api/paas/v4/chat/completions",
+            protocol="GLM",
+        )
+        with self.assertRaisesRegex(RuntimeError, "HTTP 429.*1113.*账户已欠费"):
+            model.chat([], [])
+
+    def test_provider_error_details_redact_credentials(self):
+        body = json.dumps({
+            "error": {
+                "code": 1302,
+                "message": "Bearer test-secret-token 请求受限"
+            }
+        }).encode("utf-8")
+        code, message = _provider_error_details(body, "test-secret-token")
+        self.assertEqual(code, "1302")
+        self.assertNotIn("test-secret-token", message)
+        self.assertNotIn("Bearer", message)
+        self.assertIn("请求受限", message)
 
     def test_interruption(self):
         for response in (sse(delta("partial"), done=False), sse(delta(finish="length")),
