@@ -1,10 +1,12 @@
 """Read-only local HTTP tools; the model selects names, Python executes."""
 import json
+import time
 from datetime import datetime
 from api_config import (DEEPSEEK_SEARCH, SEARCH_PRESETS, SearchConfig, validate_url,
                         SEARCH_DEEPSEEK_NATIVE, SEARCH_DEEPSEEK_API, SEARCH_TAVILY)
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
+from diagnostics import logger
 
 BASE_URL = "http://127.0.0.1:18765"
 SEARCH_URL = DEEPSEEK_SEARCH
@@ -137,6 +139,8 @@ def web_search(query, *, api_key=None, endpoint=SEARCH_URL, protocol=SEARCH_DEEP
     request = Request(endpoint, method="POST",
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"})
+    started = time.monotonic()
+    logger.info("search started backend=%s", protocol)
     try:
         with build_opener(NoRedirect()).open(request, timeout=30) as response:
             raw = response.read(262145)
@@ -157,12 +161,20 @@ def web_search(query, *, api_key=None, endpoint=SEARCH_URL, protocol=SEARCH_DEEP
             if protocol == SEARCH_TAVILY and isinstance(row.get("content"), str):
                 item["summary"] = row["content"][:1200]
             results.append(item)
+        logger.info("search completed backend=%s result_count=%d elapsed_ms=%d",
+                    protocol, len(results), int((time.monotonic() - started) * 1000))
         return {"ok": True, "query": query.strip(), "results": results}
     except HTTPError as exc:
+        logger.warning("search failed backend=%s http_status=%d elapsed_ms=%d",
+                       protocol, exc.code, int((time.monotonic() - started) * 1000))
         return {"ok": False, "error": f"搜索接口 HTTP {exc.code}"}
-    except (URLError, OSError, TimeoutError):
+    except (URLError, OSError, TimeoutError) as exc:
+        logger.warning("search failed backend=%s error_type=%s elapsed_ms=%d",
+                       protocol, type(exc).__name__, int((time.monotonic() - started) * 1000))
         return {"ok": False, "error": "搜索接口连接失败或超时"}
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError) as exc:
+        logger.warning("search failed backend=%s error_type=%s elapsed_ms=%d",
+                       protocol, type(exc).__name__, int((time.monotonic() - started) * 1000))
         return {"ok": False, "error": "搜索接口数据格式异常"}
 
 
