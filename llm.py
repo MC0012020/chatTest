@@ -43,12 +43,12 @@ def _provider_error_details(body, api_key=""):
         code = str(code)[:32]
     if isinstance(message, str):
         message = message.replace(api_key, "[已隐藏]") if api_key else message
-        message = re.sub(r"(?i)bearer\\s+[^\\s,;]+", "Bearer [已隐藏]", message)
+        message = re.sub(r"(?i)bearer\s+[^\s,;]+", "Bearer [已隐藏]", message)
         message = re.sub(
-            r"(?i)\\b(?:sk|tvly)-[a-z0-9._-]{8,}\\b",
+            r"(?i)\b(?:sk|tvly)-[a-z0-9._-]{8,}\b",
             "[已隐藏]", message
         )
-        message = re.sub(r"[\\r\\n\\t]+", " ", message).strip()[:240]
+        message = re.sub(r"[\r\n\t]+", " ", message).strip()[:240]
     else:
         message = None
     return code, message
