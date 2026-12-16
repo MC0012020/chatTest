@@ -64,7 +64,7 @@ class SearchTests(unittest.TestCase):
                 query, api_key=secret, endpoint=TAVILY_SEARCH, protocol=SEARCH_TAVILY
             )
         self.assertTrue(result["ok"])
-        logs = "\\n".join(captured.output)
+        logs = "\n".join(captured.output)
         self.assertIn("search started backend=Tavily", logs)
         self.assertIn("search completed backend=Tavily", logs)
         self.assertNotIn(query, logs)
