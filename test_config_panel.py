@@ -1,7 +1,7 @@
 import unittest
 
 from api_config import (
-    MODEL_PRESETS, SEARCH_PRESETS, SEARCH_DEEPSEEK_API,
+    MODEL_PRESETS, MODELSCOPE, SEARCH_PRESETS, SEARCH_DEEPSEEK_API,
     SEARCH_DEEPSEEK_NATIVE, SEARCH_TAVILY,
 )
 from config_panel import ConfigDialog
@@ -45,6 +45,12 @@ class ConfigPanelTests(unittest.TestCase):
         dialog.model_url.set("https://open.bigmodel.cn/api/paas/v4/chat/completions")
         dialog.model_name.set("glm-custom")
         dialog.model_key.set("glm-key")
+        dialog.model_protocol.set(MODELSCOPE)
+        dialog.model_changed()
+        self.assertEqual(dialog.model_key.get(), "")
+        self.assertEqual(dialog.model_name.get(), "Qwen/Qwen3-8B")
+        self.assertEqual(dialog.model_url.get(), "https://api-inference.modelscope.cn/v1/chat/completions")
+        dialog.model_key.set("ms-test")
         dialog.model_protocol.set("DeepSeek")
         dialog.model_changed()
         self.assertEqual(dialog.model_key.get(), "deepseek-key")
@@ -54,6 +60,9 @@ class ConfigPanelTests(unittest.TestCase):
         self.assertEqual(dialog.model_url.get(), "https://open.bigmodel.cn/api/paas/v4/chat/completions")
         self.assertEqual(dialog.model_name.get(), "glm-custom")
         self.assertEqual(dialog.model_key.get(), "glm-key")
+        dialog.model_protocol.set(MODELSCOPE)
+        dialog.model_changed()
+        self.assertEqual(dialog.model_key.get(), "ms-test")
 
     def test_search_values_survive_provider_switches(self):
         dialog = object.__new__(ConfigDialog)

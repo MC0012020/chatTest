@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 from agent import Agent
+from api_config import MODELSCOPE, MODEL_PRESETS, SEARCH_TAVILY, TAVILY_SEARCH, SearchConfig
 from llm import LLM, read_stream, _provider_error_details
 
 
@@ -19,6 +20,34 @@ def delta(content=None, tool_calls=None, finish=None, **extra):
 
 
 class StreamTests(unittest.TestCase):
+    def test_mixed_stream_tool_continuation(self):
+        chunks = []
+        call = {"index":0, "id":"t1", "function":{"name":"get_local_time","arguments":"{}"}}
+        result = read_stream(sse(delta(reasoning_content="part1"), delta(reasoning_content="part2"),
+                                 delta(tool_calls=[call], finish="tool_calls")), chunks.append)
+        self.assertEqual(result["reasoning_content"], "part1part2")
+        self.assertEqual(chunks, [])
+
+
+    @patch("llm.urlopen")
+    def test_modelscope_stream_with_tavily(self, http):
+        url, name = MODEL_PRESETS[MODELSCOPE]
+        model = LLM("ms-test", name, endpoint=url, protocol=MODELSCOPE)
+        model.stream = True
+        search = SearchConfig(SEARCH_TAVILY, TAVILY_SEARCH, "tvly-test")
+        http.return_value = sse(delta("ok"), delta(finish="stop"))
+        self.assertEqual(Agent(model, search_config=search).ask("你好"), "ok")
+        req = http.call_args.args[0]
+        self.assertEqual(req.full_url, url)
+        self.assertEqual(req.get_header("Authorization"), "Bearer ms-test")
+        body = json.loads(req.data)
+        self.assertEqual(body["model"], "Qwen/Qwen3-8B")
+        self.assertTrue(body["stream"])
+        self.assertNotIn("thinking", body)
+        self.assertIn("魔搭 ModelScope", body["messages"][0]["content"])
+        self.assertIn("web_search", [t["function"]["name"] for t in body["tools"]])
+        self.assertNotIn(b"tvly-test", req.data)
+
     def test_text(self):
         seen = []
         result = read_stream(sse(delta("你好"), delta("世界"), delta(finish="stop")), seen.append)

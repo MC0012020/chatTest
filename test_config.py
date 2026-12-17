@@ -16,16 +16,20 @@ class ConfigTests(unittest.TestCase):
 
     def test_selected_search_provider_only(self):
         names = lambda c: {t.get("function", {}).get("name", t.get("type")) for t in schemas(c)}
-        self.assertEqual(len(names(SearchConfig())), 5)
+        self.assertEqual(len(names(SearchConfig())), 7)
+        self.assertIn("web_fetch", names(SearchConfig()))
+        self.assertNotIn("image_search", names(SearchConfig()))
+        self.assertIn("get_process_history", names(SearchConfig()))
         ds_api = names(SearchConfig(protocol=SEARCH_DEEPSEEK_API, api_key="search-key"))
-        self.assertEqual(len(ds_api), 6)
+        self.assertEqual(len(ds_api), 8)
         self.assertIn("web_search", ds_api)
         self.assertNotIn("deepseek_web_search", ds_api)
         tavily = names(SearchConfig(protocol=SEARCH_TAVILY, endpoint="https://api.tavily.com/search", api_key="tavily-key"))
-        self.assertEqual(len(tavily), 6)
+        self.assertEqual(len(tavily), 9)
+        self.assertIn("image_search", tavily)
         self.assertIn("web_search", tavily)
         native = names(SearchConfig(protocol=SEARCH_DEEPSEEK_NATIVE))
-        self.assertEqual(len(native), 6)
+        self.assertEqual(len(native), 8)
         self.assertIn("deepseek_web_search", native)
         self.assertNotIn("web_search", native)
 
@@ -53,8 +57,15 @@ class ConfigTests(unittest.TestCase):
         model = LLM("model-key")
         model.chat([], schemas(SearchConfig(protocol=SEARCH_DEEPSEEK_NATIVE)))
         payload = json.loads(http.call_args.args[0].data)
+        self.assertEqual(payload["thinking"], {"type": "enabled"})
         self.assertIn({"type": "deepseek_web_search"}, payload["tools"])
         self.assertTrue(any(t.get("type") == "function" for t in payload["tools"]))
+
+    @patch("llm.urlopen")
+    def test_local_without_native_search(self, http):
+        http.return_value = io.BytesIO(b'{"choices":[{"finish_reason":"stop","message":{"content":"ok"}}]}')
+        LLM("model-key").chat([], schemas(SearchConfig()))
+        self.assertEqual(json.loads(http.call_args.args[0].data)["thinking"]["type"], "disabled")
 
     @patch("tools.build_opener")
     def test_tavily_separate_key(self, opener):

@@ -5,9 +5,11 @@ from urllib.parse import urlsplit
 DEEPSEEK_CHAT = "https://api.deepseek.com/chat/completions"
 DEEPSEEK_SEARCH = "https://api.deepseek.com/v1/tools/search"
 TAVILY_SEARCH = "https://api.tavily.com/search"
+MODELSCOPE = "魔搭 ModelScope"
 MODEL_PRESETS = {
     "DeepSeek": (DEEPSEEK_CHAT, "deepseek-flash"),
     "GLM": ("https://open.bigmodel.cn/api/paas/v4/chat/completions", "glm-4.7-flash"),
+    MODELSCOPE: ("https://api-inference.modelscope.cn/v1/chat/completions", "Qwen/Qwen3-8B"),
     "OpenAI compatible": ("https://openrouter.ai/api/v1/chat/completions", ""),
 }
 SEARCH_DEEPSEEK_API = "DeepSeek Search API（独立）"
@@ -43,6 +45,8 @@ class SearchConfig:
         return self
 
     def enabled(self, name):
+        if name == "image_search":
+            return self.protocol == SEARCH_TAVILY and bool(self.api_key)
         if name == "web_search":
             return self.protocol != SEARCH_DEEPSEEK_NATIVE and bool(self.api_key)
         return True

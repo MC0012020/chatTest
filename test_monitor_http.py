@@ -28,6 +28,12 @@ class Handler(BaseHTTPRequestHandler):
             data["traffic"] = {k: {"today_download_bytes": 10, "today_upload_bytes": 2,
                 "rate": None if k == "unknown" else {"download_bps": 100, "upload_bps": 5}}
                 for k in ("proxy", "direct", "unknown")}
+        elif self.path.startswith("/api/processes/history?"):
+            self.server.path = self.path
+            data.update(start=data["date"], end=data["date"], sampled_dates=[data["date"]],
+                        samples=1, first_sample=data["sampled_at"], last_sample=data["sampled_at"],
+                        unattributed_bytes=4, processes=[dict(name="C:/test/a.exe", download_bytes=30,
+                                                            upload_bytes=20, target="private")])
         elif self.path == "/api/processes":
             data["processes"] = [{"name": "C:\\Users\\app.exe", "download_bps": 100, "upload_bps": 5,
                                    "target": "private"}]
@@ -53,6 +59,21 @@ class HTTPTests(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
         self.thread.join()
+
+    def test_history(self):
+        today = datetime.now().date()
+        result = tools.execute("get_process_history", '{"days":7}')
+        self.assertEqual(self.server.path, f"/api/processes/history?start={today-timedelta(days=6)}&end={today}")
+        self.assertEqual(result["processes"], [dict(name="a.exe", download=30, upload=20, total=50)])
+        timed = tools.execute("get_process_history", '{"start_time":"10:00","end_time":"12:00"}')
+        self.assertEqual(timed["end_time_exclusive"], "12:00")
+        self.assertTrue(self.server.path.endswith("&from=10:00&to=12:00"))
+        self.assertFalse(tools.get_process_history(start_time="10:00", end_time="09:00")["ok"])
+        self.assertFalse(tools.get_process_history(start_time="10:00&x", end_time="12:00")["ok"])
+        for args in ('{"days":91}', '{"days":true}', '{"start":"bad"}', '{"pid":3}'):
+            self.assertFalse(tools.execute("get_process_history", args)["ok"])
+        self.server.code = 404
+        self.assertIn("程序累计接口不可用", tools.get_process_history()["error"])
 
     def test_all_tools(self):
         self.assertEqual(tools.get_daily_traffic()["total"], 36)

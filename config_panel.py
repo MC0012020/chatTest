@@ -2,7 +2,7 @@
 import tkinter as tk
 from tkinter import ttk
 from api_config import (
-    APIConfig, MODEL_PRESETS, SEARCH_PRESETS, SearchConfig,
+    APIConfig, MODEL_PRESETS, MODELSCOPE, SEARCH_PRESETS, SearchConfig,
     SEARCH_DEEPSEEK_NATIVE, SEARCH_DEEPSEEK_API,
 )
 
@@ -15,7 +15,6 @@ class ConfigDialog(tk.Toplevel):
         self.transient(parent)
         self.resizable(True, False)
         self.result = None
-        self.secret_entries = []
         self.model_protocol = tk.StringVar(self, value=config.protocol)
         self.model_url = tk.StringVar(self, value=config.endpoint)
         self.model_name = tk.StringVar(self, value=config.model)
@@ -42,24 +41,27 @@ class ConfigDialog(tk.Toplevel):
         }
         self._active_search_protocol = search.protocol
         self.search_hint = tk.StringVar(self)
-        self.show_keys = tk.BooleanVar(self, value=False)
 
         body = ttk.Frame(self, padding=16)
         body.pack(fill="both", expand=True)
         body.columnconfigure(0, weight=1)
         ttk.Label(body, text="API 服务配置", font=("Microsoft YaHei UI", 14, "bold")).grid(row=0, column=0, sticky="w")
-        ttk.Label(body, text="切换服务会保留各自已填写的地址、模型和 Key；点击确定后一次保存全部配置，Windows 会加密保护 Key。").grid(row=1, column=0, sticky="w", pady=(3, 10))
+        ttk.Label(body, text="各平台配置独立保存，Windows 会加密保护 Key。\n切换模型后继续提问会将历史问答发给新平台。如需清空，请先点「新会话」。").grid(row=1, column=0, sticky="w", pady=(3, 10))
 
         main = self.section(body, 2, "01  主模型（必需）")
         self.combo(main, 0, 0, "协议", self.model_protocol, MODEL_PRESETS, self.model_changed)
         self.field(main, 0, 2, "模型", self.model_name)
         self.field(main, 1, 0, "API 地址", self.model_url, span=3)
-        self.first_key = self.field(main, 2, 0, "API Key", self.model_key, span=3, secret=True)
+        self.first_key = self.field(main, 2, 0, "API Key", self.model_key, span=3)
+        self.model_hint = tk.StringVar(self)
+        self.model_protocol.trace_add("write", self.update_model_hint)
+        self.update_model_hint()
+        ttk.Label(main, textvariable=self.model_hint).grid(row=3, column=1, columnspan=3, sticky="w")
 
         search_box = self.section(body, 3, "02  搜索服务（三选一，可选）")
         self.combo(search_box, 0, 0, "搜索方式", self.search_protocol, SEARCH_PRESETS,
                    self.search_changed)
-        self.search_key_entry = self.field(search_box, 0, 2, "搜索 Key", self.search_key, secret=True)
+        self.search_key_entry = self.field(search_box, 0, 2, "搜索 Key", self.search_key)
         self.search_url_entry = self.field(search_box, 1, 0, "API 地址", self.search_url, span=3)
         ttk.Label(search_box, textvariable=self.search_hint, wraplength=560).grid(
             row=2, column=0, columnspan=4, sticky="w", pady=(3, 0))
@@ -68,7 +70,6 @@ class ConfigDialog(tk.Toplevel):
         ttk.Label(body, textvariable=self.error, foreground="#b42318", wraplength=560).grid(row=4, column=0, sticky="ew", pady=(4, 0))
         footer = ttk.Frame(body)
         footer.grid(row=5, column=0, sticky="ew", pady=(10, 0))
-        ttk.Checkbutton(footer, text="显示 Key", variable=self.show_keys, command=self.toggle_keys).pack(side="left")
         ttk.Button(footer, text="确定", command=self.apply).pack(side="right", padx=(8, 0))
         ttk.Button(footer, text="取消", command=self.destroy).pack(side="right")
         self.protocol("WM_DELETE_WINDOW", self.destroy)
@@ -94,13 +95,11 @@ class ConfigDialog(tk.Toplevel):
         box.columnconfigure(3, weight=1)
         return box
 
-    def field(self, parent, row, col, label, var, span=1, secret=False):
+    def field(self, parent, row, col, label, var, span=1):
         ttk.Label(parent, text=label, width=9).grid(row=row, column=col, sticky="w", padx=(0, 5))
-        widget = ttk.Entry(parent, textvariable=var, width=20, show="*" if secret else "")
+        widget = ttk.Entry(parent, textvariable=var, width=20)
         widget.grid(row=row, column=col+1, columnspan=span,
                     sticky="ew", padx=(0, 8 if col == 0 and span == 1 else 0), pady=3)
-        if secret:
-            self.secret_entries.append(widget)
         return widget
 
     def combo(self, parent, row, col, label, var, choices, handler):
@@ -108,6 +107,12 @@ class ConfigDialog(tk.Toplevel):
         widget = ttk.Combobox(parent, textvariable=var, values=tuple(choices), state="readonly", width=20)
         widget.grid(row=row, column=col+1, sticky="ew", padx=(0, 8), pady=3)
         widget.bind("<<ComboboxSelected>>", handler)
+
+    def update_model_hint(self, *_):
+        self.model_hint.set(
+            "请在 API Key 中填写魔搭个人中心的访问令牌（Access Token）。"
+            if self.model_protocol.get() == MODELSCOPE else ""
+        )
 
     def _cache_model_profile(self):
         provider = self._active_model_protocol
@@ -170,10 +175,6 @@ class ConfigDialog(tk.Toplevel):
                 self.search_hint.set("调用 DeepSeek 独立 Search API；主模型为官方 DeepSeek 时，搜索 Key 可留空复用主模型 Key。")
             else:
                 self.search_hint.set("调用 Tavily 外部搜索；需要单独填写 Tavily API Key。")
-
-    def toggle_keys(self):
-        for widget in self.secret_entries:
-            widget.configure(show="" if self.show_keys.get() else "*")
 
     def apply(self):
         try:

@@ -1,5 +1,6 @@
 import copy
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import patch
 from agent import Agent
 from tools import execute
@@ -22,6 +23,23 @@ class FakeLLM:
 
 
 class Tests(unittest.TestCase):
+    def test_request_context_refreshes_across_midnight(self):
+        llm = FakeLLM([{"content": "ok"}, {"content": "ok"}])
+        llm.model = "glm-4.7-flash"
+        llm.endpoint = "https://open.bigmodel.cn/api/paas/v4/chat/completions"
+        agent = Agent(llm)
+        with patch("agent.datetime") as clock:
+            for year, month, day in [(2026, 12, 31), (2027, 1, 1)]:
+                clock.now.return_value.astimezone.return_value = datetime(
+                    year, month, day, tzinfo=timezone.utc)
+                agent.ask("今明后天天气")
+        first, second = [messages[0]["content"] for messages, _ in llm.requests]
+        self.assertIn("今天 2026-12-31，明天 2027-01-01，后天 2027-01-02", first)
+        self.assertIn("今天 2027-01-01", second)
+        self.assertNotIn("2026-12-31", second)
+        self.assertIn("智谱国内 BigModel", second)
+        self.assertIn(llm.model, second)
+
     def test_loop_and_context(self):
         llm = FakeLLM([call("get_local_time"), call("get_daily_traffic", "c2"),
                        {"content": "done"}, {"content": "followup"}])
@@ -38,7 +56,7 @@ class Tests(unittest.TestCase):
         agent.reset()
         self.assertEqual(len(agent.messages), 1)
 
-    def test_native_search_metadata_is_kept_in_history(self):
+    def test_native_search_metadata_is_not_replayed(self):
         server_calls = [{"index": 0, "calls": [{"type": "deepseek_web_search",
                          "kind": "search", "status": "completed"}]}]
         annotations = [{"type": "url_citation", "url_citation": {
@@ -49,11 +67,11 @@ class Tests(unittest.TestCase):
         agent = Agent(llm, trace=lambda name, result: traced.append((name, result)))
         answer = agent.ask("枣庄天气")
         self.assertIn("https://example.com", answer)
-        self.assertEqual(agent.messages[-1]["server_tool_calls"], server_calls)
-        self.assertEqual(agent.messages[-1]["annotations"], annotations)
+        self.assertNotIn("server_tool_calls", agent.messages[-1])
+        self.assertNotIn("annotations", agent.messages[-1])
         self.assertEqual(traced[0][0], "deepseek_web_search")
         self.assertEqual(agent.ask("继续"), "继续")
-        self.assertEqual(llm.requests[1][0][-2]["server_tool_calls"], server_calls)
+        self.assertNotIn("server_tool_calls", llm.requests[1][0][-2])
 
     def test_whitelist_and_args(self):
         self.assertFalse(execute("shell", "{}")["ok"])

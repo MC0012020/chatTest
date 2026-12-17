@@ -1,17 +1,24 @@
 """Desktop chat window; run python gui.py. Standard library only."""
 import queue
+import re
 import threading
 import time
 import traceback
+import webbrowser
 import tkinter as tk
 from tkinter import ttk
+from urllib.parse import urlsplit
 
 from agent import Agent
+from native_search import KINDS
+from debug_view import Inspector, TurnDebug
 from llm import LLM
 from api_config import APIConfig
 from config_panel import ConfigDialog
 from config_store import load_config, save_config
 from diagnostics import logger
+from reply_view import Reply
+from web_content import thumbnail
 
 BG = '#eef2f7'
 WHITE = '#ffffff'
@@ -40,7 +47,7 @@ class ChatWindow:
         self.bubbles = []
         self.scroll_job = None
         self.stream_label = None
-        root.title('chatTest | PC 网络助手')
+        root.title('chatTest v1.0 | PC 网络助手')
         root.geometry('880x680')
         root.minsize(540, 440)
         root.configure(bg=BG)
@@ -60,7 +67,9 @@ class ChatWindow:
         self.config_status = tk.StringVar(value=self.config_summary(self.api_config))
         tk.Label(settings, textvariable=self.config_status, bg=WHITE, fg=MUTED,
                  font=(FONT, 10), anchor='w').grid(row=0, column=0, sticky='ew')
-        self.stream_var = tk.BooleanVar(value=True)
+        self.inspector = Inspector(root)
+        ttk.Button(header, text="开发者调试", command=self.inspector.open).pack(side="right", padx=12)
+        self.stream_var = tk.BooleanVar(value=False)
         self.stream_check = ttk.Checkbutton(settings, text='流式输出', variable=self.stream_var)
         self.stream_check.grid(row=0, column=1, padx=(8, 12))
         self.reset_button = ttk.Button(settings, text='新会话', command=self.reset)
@@ -108,16 +117,19 @@ class ChatWindow:
                  font=(FONT, 9)).grid(row=1, column=0, sticky='w', pady=(6, 0))
         tk.Label(composer, text='Enter 发送 / Shift+Enter 换行', bg=WHITE, fg=MUTED,
                  font=(FONT, 9)).grid(row=1, column=1, sticky='e', pady=(6, 0))
-        self.append('assistant', '你好！我是 PC 网络诊断助手。\n可查询本地时间、流量和采集状态；配置搜索服务后可联网查询。')
+        self.append('assistant', '你好！我是 PC 网络诊断助手。\n可以查实时网速、今日流量、近 90 天内的程序流量排名和采集状态。配置搜索服务后可联网查询。')
         self.entry.focus_set()
         root.after(50, self.poll)
 
     def config_summary(self, config):
         if not config.api_key:
             return 'API 未配置'
-        if config.search_enabled:
-            return f'主模型已配置 · 搜索：{config.search.protocol}'
-        return '主模型已配置 · 搜索未启用'
+        search = config.search.protocol if config.search_enabled else '未启用'
+        return f'{config.model} · {urlsplit(config.endpoint).hostname} · 搜索：{search}'
+
+    @staticmethod
+    def session_identity(config):
+        return config.protocol, config.endpoint, config.model, config.api_key
 
     def open_config(self):
         if self.busy:
@@ -127,15 +139,6 @@ class ChatWindow:
         if dialog.result is None:
             return
         config = dialog.result
-        identity = (config.protocol, config.endpoint, config.model, config.api_key)
-        if self.agent is not None and identity != self.model_identity:
-            self.agent = None
-            self.model_identity = None
-            for child in self.history.winfo_children():
-                child.destroy()
-            self.bubbles.clear()
-            self.stream_label = None
-            self.append('assistant', '主模型配置已变化，已开启新会话。')
         self.api_config = config
         try:
             save_config(config)
@@ -158,9 +161,15 @@ class ChatWindow:
     def resize_history(self, event):
         self.canvas.itemconfigure(self.window, width=event.width)
         for role, label in self.bubbles:
-            label.configure(wraplength=self.bubble_width(role, event.width))
+            width = self.bubble_width(role, event.width)
+            if isinstance(label, Reply):
+                label.resize(width)
+            else:
+                label.configure(wraplength=width)
 
     def bubble_width(self, role, width):
+        if role == 'assistant':
+            return max(100, min(880, width - 66))
         return max(100, int(width * (0.68 if role == 'user' else 0.78)) - 40)
 
     def scroll(self, event):
@@ -176,7 +185,7 @@ class ChatWindow:
         self.canvas.yview_scroll(delta, 'units')
         return 'break'
 
-    def append(self, role, text):
+    def append(self, role, text, streaming=False):
         name, color, foreground = {
             'user': ('你', BLUE, WHITE),
             'assistant': ('Agent', WHITE, INK),
@@ -187,11 +196,15 @@ class ChatWindow:
         row.pack(fill='x', padx=12, pady=6)
         side = 'e' if role == 'user' else 'w'
         tk.Label(row, text=name, bg=BG, fg=MUTED, font=(FONT, 9, 'bold')).pack(anchor=side, pady=(0, 3))
-        label = tk.Label(row, text=text, bg=color, fg=foreground, justify='left', anchor='w',
-                         font=(FONT, 11 if role in ('user', 'assistant') else 10), padx=14, pady=10,
-                         wraplength=self.bubble_width(role, max(480, self.canvas.winfo_width())))
+        width = self.bubble_width(role, max(480, self.canvas.winfo_width()))
+        if role == 'assistant' and not streaming:
+            label = Reply(row, text, width, self.copy_menu, self.load_card)
+        else:
+            label = tk.Label(row, text=text, bg=color, fg=foreground, justify='left', anchor='w',
+                             font=(FONT, 11 if role in ('user', 'assistant') else 10), padx=14, pady=10,
+                             wraplength=width)
+            label.bind('<Button-3>', lambda event: self.copy_menu(event, label.cget('text')))
         label.pack(anchor=side)
-        label.bind('<Button-3>', lambda event: self.copy_menu(event, label.cget('text')))
         self.bubbles.append((role, label))
         if self.scroll_job is None:
             self.scroll_job = self.root.after_idle(self.scroll_bottom)
@@ -238,22 +251,22 @@ class ChatWindow:
         try:
             config.validate()
             protocol, endpoint, model, key, search = config.protocol, config.endpoint, config.model, config.api_key, config.effective_search
-            identity = (protocol, endpoint, model, key, search.protocol, search.endpoint, search.api_key)
+            identity = self.session_identity(config)
             if self.agent is None or identity != self.model_identity:
                 llm = self.llm_factory(key, model, endpoint=endpoint, protocol=protocol)
-                if self.agent is not None:
-                    # Never send the previous provider's conversation to a new endpoint.
-                    for child in self.history.winfo_children():
-                        child.destroy()
-                    self.bubbles.clear()
-                    self.append('assistant', '主模型配置已变化，已开启新会话。')
-                self.agent = Agent(llm, trace=self.trace, search_config=search)
+                if self.agent is None:
+                    self.agent = Agent(llm, trace=self.trace, search_config=search)
+                else:
+                    self.agent.switch_model(llm)
                 self.model_identity = identity
-            else:
-                self.agent.search_config = search
+            self.agent.search_config = search
         except ValueError as exc:
             self.status.set(str(exc))
             return 'break'
+        self.inspector.begin(question)
+        self.agent.debug = TurnDebug(lambda row: self.events.put(("debug", row)))
+        self.pending_galleries = []
+        self.stream_buffer = ""
         self.agent.llm.stream = self.stream_var.get()
         self.agent.llm.on_delta = self.stream_delta
         self.agent.llm.on_status = self.stream_status
@@ -272,6 +285,24 @@ class ChatWindow:
             self.events.put(("status", "DeepSeek 正在联网搜索…"))
 
     def trace(self, name, result):
+        if name in ("web_fetch", "image_search"):
+            title = "读取网页正文" if name == "web_fetch" else "搜索图片"
+            if result.get("state") == "started":
+                self.events.put(("status", f"正在{title}…"))
+            elif not result.get("ok"):
+                self.events.put(("tool", f"{title}失败 · {result.get('error', '请稍后重试')}"))
+            elif name == "web_fetch" and "results" in result:
+                count = sum(bool(r.get("read")) for r in result["results"])
+                self.events.put(("tool", f"已读取 {count} 篇正文"))
+                if result.get("images"):
+                    self.events.put(("pictures", result["images"]))
+            elif name == "web_fetch":
+                self.events.put(("tool", f"已读取网页 · {result.get('title') or urlsplit(result['url']).hostname}"))
+            elif result.get("images"):
+                self.events.put(("pictures", result["images"]))
+            else:
+                self.events.put(("tool", "未找到相关图片"))
+            return
         if name == "web_search":
             if result.get("state") == "started":
                 backend = self.api_config.effective_search.protocol
@@ -279,19 +310,72 @@ class ChatWindow:
             elif result.get("ok"):
                 count = len(result.get("results") or [])
                 self.events.put(("status", f"搜索完成（{count}条结果），正在整理…"))
-                self.events.put(("tool", f"联网搜索完成 · {count}条结果"))
+                read = sum(bool(r.get("read")) for r in result["results"])
+                self.events.put(("tool", f"联网搜索完成 · {count} 条结果 · 已读 {read} 篇正文"))
+                if result.get("images"):
+                    self.events.put(("pictures", result["images"]))
             else:
                 self.events.put(("status", "搜索失败，正在整理可用信息…"))
                 self.events.put(("tool", "联网搜索失败"))
             return
-        if name == "deepseek_web_search":
-            if result.get("ok"):
-                self.events.put(("status", "DeepSeek 搜索完成，正在整理…"))
-                self.events.put(("tool", "DeepSeek 内置搜索完成"))
-            else:
-                self.events.put(("tool", "DeepSeek 内置搜索状态异常"))
+        if name == "native_gallery":
+            self.events.put(("pictures", result["images"]))
+            return
+        if name in ("deepseek_web_search", "deepseek_read_url"):
+            label = KINDS.get(result.get("kind"), "内置搜索")
+            state = "完成" if result.get("ok") else "失败"
+            self.events.put(("tool", f"DeepSeek {label}{state}"))
             return
         self.events.put(('tool', f"{name} · {'成功' if result.get('ok') else '失败'}"))
+
+    def show_images(self, pictures):
+        heading = "网页配图 · 点击标题阅读来源" if pictures[0].get("source") else "相关配图 · 点击查看原图"
+        label = self.append("tool", heading)
+        gallery = tk.Frame(label.master, bg=BG)
+        gallery.pack(anchor="w", pady=(5, 0))
+        def layout(event=None):
+            cols = max(1, (event.width if event else self.canvas.winfo_width() - 24) // 204)
+            for i, card in enumerate(gallery.winfo_children()):
+                card.grid(row=i // cols, column=i % cols, padx=(0, 8), pady=3)
+        label.master.bind("<Configure>", layout, add="+")
+        for pic in pictures:
+            url = pic["url"]
+            card = tk.Frame(gallery, width=196, height=191, bg=WHITE)
+            card.grid_propagate(False)
+            card.grid_columnconfigure(0, weight=1)
+            card.grid_rowconfigure(0, weight=1)
+            preview = tk.Label(card, bg=WHITE, fg=MUTED, text="加载中…", cursor="hand2")
+            preview.grid(row=0, column=0, sticky="nsew")
+            link = pic.get("source", url)
+            caption = pic.get("title") or pic.get("description") or urlsplit(link).hostname
+            prefix = f"图{pic['number']} " if "number" in pic else ""
+            source = tk.Label(card, bg=WHITE, fg=BLUE, text=prefix + caption[:23], wraplength=184,
+                              font=(FONT, 9), cursor="hand2", width=22, pady=6)
+            source.grid(row=1, column=0)
+            preview.bind("<Button-1>", lambda e, u=url: webbrowser.open(u))
+            source.bind("<Button-1>", lambda e, u=link: webbrowser.open(u))
+            threading.Thread(target=self.load_image, args=(preview, url, pic.get("preview")), daemon=True).start()
+        layout()
+
+    def load_card(self, preview, pic):
+        threading.Thread(target=self.load_image, args=(preview, pic["url"], pic.get("preview"), True),
+                         daemon=True).start()
+
+    def load_image(self, preview, url, raw=None, card=False):
+        if card:
+            from io import BytesIO
+            try:
+                from PIL import Image, ImageOps
+                with Image.open(BytesIO(raw or thumbnail(url))) as im:
+                    im.thumbnail((108, 108))
+                    buf = BytesIO()
+                    ImageOps.pad(im, (108, 108), color="#f5f7fa").save(buf, format="PNG")
+                    raw = buf.getvalue()
+            except (ImportError, OSError, ValueError, TypeError):
+                raw = None
+            self.events.put(("card_preview", (preview, raw)))
+            return
+        self.events.put(("thumbnail", (preview, raw or thumbnail(url))))
 
     def ask(self, question):
         # Worker thread: never access Tk widgets here.
@@ -300,21 +384,42 @@ class ChatWindow:
             answer = self.agent.ask(question)
             logger.info("chat completed elapsed_ms=%d",
                         int((time.monotonic() - started) * 1000))
-            self.events.put(('assistant', answer))
+            outcome = ('assistant', answer)
         except (RuntimeError, ValueError) as exc:
             logger.warning("chat failed error_type=%s elapsed_ms=%d",
                            type(exc).__name__, int((time.monotonic() - started) * 1000))
-            self.events.put(('error', str(exc)))
+            outcome = ('error', str(exc))
         except Exception as exc:
             stack = "".join(traceback.format_tb(exc.__traceback__))
             logger.error("chat worker failed error_type=%s\n%s", type(exc).__name__, stack)
-            self.events.put(('error', '发生未知异常'))
+            outcome = ('error', '发生未知异常')
+        self.events.put(('outcome', (*outcome, self.agent.stats)))
+
+    def show_stats(self, parent, stats):
+        link = tk.Label(parent, bg=BG, fg=MUTED, cursor="hand2", font=(FONT, 9))
+        link.pack(anchor="w", pady=(4, 0))
+        detail = tk.Label(parent, text=stats.details(), bg="#e4edf8", fg=INK,
+                          justify="left", padx=10, pady=7, font=(FONT, 9))
+        def toggle(event=None):
+            opened = detail.winfo_manager() == "pack"
+            if opened:
+                detail.pack_forget()
+            else:
+                detail.pack(anchor="w", pady=3)
+            link.configure(text=stats.headline() + ("  ▸ 调用详情" if opened else "  ▾ 收起"))
+            self.root.after_idle(self.update_scrollregion)
+        link.configure(text=stats.headline() + "  ▸ 调用详情")
+        link.bind("<Button-1>", toggle)
+        parent.bind("<Configure>", lambda e: detail.configure(wraplength=max(100, e.width - 28)), add="+")
 
     def append_delta(self, text):
+        self.stream_buffer = (self.stream_buffer if self.stream_label is not None else "") + text
+        shown = re.sub(r"\[\[卡片:[\d:]+\]\]\s*", "", self.stream_buffer)
+        shown = re.sub(r"\[\[卡片[:\d\]]*$", "", shown)
         if self.stream_label is None:
-            self.stream_label = self.append('assistant', text)
+            self.stream_label = self.append('assistant', shown, streaming=True)
         else:
-            self.stream_label.configure(text=self.stream_label.cget('text') + text)
+            self.stream_label.configure(text=shown)
             if self.scroll_job is None:
                 self.scroll_job = self.root.after_idle(self.scroll_bottom)
 
@@ -325,6 +430,9 @@ class ChatWindow:
                 role, text = self.events.get_nowait()
             except queue.Empty:
                 break
+            if role == "debug":
+                self.inspector.add(text)
+                continue
             if role == 'delta':
                 pending.append(text)
                 continue
@@ -334,10 +442,45 @@ class ChatWindow:
             if role == 'status':
                 self.status.set(text)
                 continue
+            if role in ("thumbnail", "card_preview"):
+                preview, data = text
+                if preview.winfo_exists():
+                    if data:
+                        preview.photo = tk.PhotoImage(master=preview, data=data, format="png")
+                        preview.configure(image=preview.photo, text="")
+                    elif role == "card_preview":
+                        preview.caption.destroy()
+                        preview.destroy()
+                    else:
+                        preview.configure(text="预览不可用，点击查看原图")
+                continue
+            if role == "pictures":
+                self.pending_galleries.append(text)
+                continue
+            stats = None
+            if role == 'outcome':
+                role, text, stats = text
             if role == 'assistant' and self.stream_label is not None:
-                self.stream_label.configure(text=text)
+                old = self.stream_label
+                reply = Reply(old.master, text, self.bubble_width(role, self.canvas.winfo_width()), self.copy_menu, self.load_card)
+                self.bubbles[self.bubbles.index((role, old))] = (role, reply)
+                old.destroy()
+                reply.pack(anchor='w')
+                if self.scroll_job is None:
+                    self.scroll_job = self.root.after_idle(self.scroll_bottom)
             else:
                 self.append(role, text)
+            if stats is not None:
+                self.show_stats(self.bubbles[-1][1].master, stats)
+                for gallery in self.pending_galleries:
+                    if not hasattr(text, "parts") or gallery[0].get("native_gallery"):
+                        self.show_images(gallery)
+                inline = any(isinstance(part, dict) and part.get("image") for part in getattr(text, "parts", []))
+                searched = stats.web.get("search") or any(ms is None for _, _, ms in stats.tools)
+                if (not self.pending_galleries and not inline and self.agent.research.want_images and searched
+                        and not self.agent.research.no_images and stats.ok):
+                    self.append("tool", "本轮未找到可用配图，可尝试单独搜图。")
+                self.pending_galleries.clear()
             # Tool events separate model rounds. Final answer must not be duplicated.
             self.stream_label = None
             if role in ('assistant', 'error'):
@@ -349,6 +492,7 @@ class ChatWindow:
     def reset(self):
         if self.busy:
             return
+        self.inspector.clear()
         if self.agent is not None:
             self.agent.reset()
         for child in self.history.winfo_children():

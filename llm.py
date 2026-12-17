@@ -8,6 +8,11 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 from api_config import DEEPSEEK_CHAT, MODEL_PRESETS, validate_url
 from urllib.error import HTTPError, URLError
 from diagnostics import logger
+from context_manager import OUTPUT
+
+
+class ImageInputRejected(RuntimeError):
+    """The endpoint explicitly rejected image content before generation."""
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -43,7 +48,7 @@ def _provider_error_details(body, api_key=""):
         code = str(code)[:32]
     if isinstance(message, str):
         message = message.replace(api_key, "[已隐藏]") if api_key else message
-        message = re.sub(r"(?i)bearer\s+[^\s,;]+", "Bearer [已隐藏]", message)
+        message = re.sub(r"(?i)bearer\s+[^\s,;]+", "[已隐藏]", message)
         message = re.sub(
             r"(?i)\b(?:sk|tvly)-[a-z0-9._-]{8,}\b",
             "[已隐藏]", message
@@ -54,9 +59,10 @@ def _provider_error_details(body, api_key=""):
     return code, message
 
 
-def read_stream(response, on_delta=None, on_status=None):
+def read_stream(response, on_delta=None, on_status=None, usage=None):
     """Reassemble text and indexed tool-call fragments before returning."""
     content = []
+    reasoning = []
     calls = {}
     server_tool_calls = None
     annotations = None
@@ -73,6 +79,8 @@ def read_stream(response, on_delta=None, on_status=None):
                 done = True
                 break
             chunk = json.loads(data)
+            if usage is not None and isinstance(chunk.get("usage"), dict):
+                usage.update(chunk["usage"])
             if chunk.get("error"):
                 raise RuntimeError("模型 API 流式响应报错")
             choices = chunk["choices"]
@@ -91,6 +99,8 @@ def read_stream(response, on_delta=None, on_status=None):
                             break
             if "annotations" in delta:
                 annotations = delta["annotations"]
+            if isinstance(delta.get("reasoning_content"), str):
+                reasoning.append(delta["reasoning_content"])
             text = delta.get("content")
             if text:
                 if not isinstance(text, str):
@@ -120,6 +130,8 @@ def read_stream(response, on_delta=None, on_status=None):
         if bool(calls) != (finish == "tool_calls") or sorted(calls) != list(range(len(calls))):
             raise ValueError("inconsistent tool calls")
         message = {"role": "assistant", "content": "".join(content) or None}
+        if calls and reasoning:
+            message["reasoning_content"] = "".join(reasoning)
         if calls:
             message["tool_calls"] = [calls[i] for i in sorted(calls)]
         if server_tool_calls is not None:
@@ -145,6 +157,7 @@ class LLM:
         self.stream = False
         self.on_delta = None
         self.on_status = None
+        self.debug = None
 
     @classmethod
     def from_env(cls):
@@ -152,7 +165,9 @@ class LLM:
                    os.environ.get("DEEPSEEK_MODEL", "deepseek-flash"))
 
     def chat(self, messages, tools):
-        if any(tool.get("type") == "deepseek_web_search" for tool in tools):
+        self.last_usage = {}
+        native = any(tool.get("type") == "deepseek_web_search" for tool in tools)
+        if native:
             if (self.protocol != "DeepSeek" or self.model != "deepseek-flash"
                     or self.endpoint != DEEPSEEK_CHAT):
                 raise ValueError("DeepSeek 内置搜索仅支持官方 DeepSeek API 的 deepseek-flash")
@@ -162,10 +177,13 @@ class LLM:
             "tools": tools,
             "tool_choice": "auto",
             "stream": self.stream,
-            "max_tokens": 2048,
+            "max_tokens": OUTPUT,
         }
         if self.protocol in ("DeepSeek", "GLM"):
-            payload["thinking"] = {"type": "disabled"}
+            mixed = native and any(tool.get("type") == "function" for tool in tools)
+            payload["thinking"] = {"type": "enabled" if mixed else "disabled"}
+        if self.debug:
+            self.debug.emit("请求体 · POST", payload)
         request = Request(
             self.endpoint,
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -179,9 +197,10 @@ class LLM:
         try:
             with urlopen(request, timeout=60) as response:
                 if self.stream:
-                    message = read_stream(response, self.on_delta, self.on_status)
+                    message = read_stream(response, self.on_delta, self.on_status, self.last_usage)
                 else:
                     body = json.loads(response.read())
+                    self.last_usage = body.get("usage") or {}
                     choice = body["choices"][0]
                     check_finish(choice["finish_reason"])
                     message = choice["message"]
@@ -190,6 +209,8 @@ class LLM:
                         int((time.monotonic() - started) * 1000))
             return message
         except HTTPError as exc:
+            if self.debug:
+                self.debug.emit("接口错误", {"http_status": exc.code})
             error_body = exc.read(8192)
             provider_code, provider_message = _provider_error_details(
                 error_body, self.api_key
@@ -208,6 +229,12 @@ class LLM:
                         provider_message or "",
                     ) if part
                 )
+            message = (provider_message or "").lower()
+            if exc.code == 400 and (
+                    ("content.type" in message and "text" in message)
+                    or re.search(r"(image_url|image input|images?).{0,60}(unsupported|not supported|不支持)|"
+                                 r"(does not support|unsupported|不支持).{0,40}(image|图片|图像)", message)):
+                raise ImageInputRejected("模型接口不支持图片输入") from None
             raise RuntimeError(f"模型 API HTTP {exc.code}{detail}") from None
         except (URLError, OSError, HTTPException) as exc:
             logger.warning("model request failed error_type=%s elapsed_ms=%d",
